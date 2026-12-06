@@ -1,12 +1,12 @@
 package com.example.musicapp.player
 
 import android.content.Context
-import android.content.Intent
 import androidx.lifecycle.MutableLiveData
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -27,15 +27,14 @@ object PlayerManager {
     private var mediaSession: MediaSession? = null
     private var appContext: Context? = null
 
-    private var queue: List<Song> = emptyList()
+    private var queue: MutableList<Song> = mutableListOf()
+    private var currentIndex: Int = 0
+
     val currentSong = MutableLiveData<Song?>(null)
     val isPlaying = MutableLiveData(false)
     val isLoadingStream = MutableLiveData(false)
 
-    /** Emits the current playback position in ms (throttled by ExoPlayer). */
     val positionMs = MutableLiveData(0L)
-
-    /** Emits the total duration in ms for the current track. */
     val durationMs = MutableLiveData(0L)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -52,19 +51,12 @@ object PlayerManager {
             .build()
 
         player = ExoPlayer.Builder(context.applicationContext)
-            .setAudioAttributes(attrs, /* handleAudioFocus = */ true)
+            .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         player.addListener(object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val idx = player.currentMediaItemIndex
-                currentSong.value = queue.getOrNull(idx)
-                durationMs.value = if (player.duration <= 0) 0L else player.duration
-                currentSong.value?.let(::ensureResolved)
-            }
-
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying.value = playing
                 if (playing) startPositionTicker() else stopPositionTicker()
@@ -72,62 +64,115 @@ object PlayerManager {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
-                    durationMs.value = if (player.duration <= 0) 0L else player.duration
+                    val dur = player.duration
+                    if (dur > 0) durationMs.value = dur
+                } else if (state == Player.STATE_ENDED) {
+                    next()
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // Cegah aplikasi force close jika stream YouTube kadaluarsa / gagal dimuat
+                isLoadingStream.value = false
             }
         })
 
-        val sessionActivityIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-        val builder = MediaSession.Builder(context, player)
-        if (sessionActivityIntent != null) {
-            builder.setSessionActivity(
-                android.app.PendingIntent.getActivity(
-                    context,
-                    0,
-                    sessionActivityIntent,
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        runCatching {
+            val sessionActivityIntent =
+                context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val builder = MediaSession.Builder(context.applicationContext, player)
+            if (sessionActivityIntent != null) {
+                builder.setSessionActivity(
+                    android.app.PendingIntent.getActivity(
+                        context.applicationContext,
+                        0,
+                        sessionActivityIntent,
+                        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
                 )
-            )
+            }
+            mediaSession = builder.build()
         }
-        mediaSession = builder.build()
     }
 
-    /** Called by [PlaybackService] when the system binds to it. */
     fun mediaSession(): MediaSession? = mediaSession
 
-    // ── Queue / playback control ────────────────────────────────────────
-
-    private fun mediaItem(song: Song): MediaItem {
+    private fun buildMediaItem(song: Song, streamUrl: String): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .apply {
-                song.coverUrl?.let { setArtworkUri(android.net.Uri.parse(it)) }
+                song.coverUrl?.let {
+                    runCatching { setArtworkUri(android.net.Uri.parse(it)) }
+                }
             }
             .build()
         return MediaItem.Builder()
             .setMediaId(song.id)
-            .setUri(song.audioUrl)
+            .setUri(streamUrl)
             .setMediaMetadata(metadata)
             .build()
     }
 
     fun play(songs: List<Song>, index: Int = 0) {
         if (songs.isEmpty()) return
-        queue = songs
-        player.setMediaItems(songs.map(::mediaItem), index, 0L)
-        player.prepare()
-        player.play()
-        currentSong.value = songs[index]
-        ensureResolved(songs[index])
+        queue = songs.toMutableList()
+        val safeIndex = index.coerceIn(0, queue.lastIndex)
+        playAtIndex(safeIndex)
+    }
 
-        val appCtx = appContext ?: return
-        try {
-            androidx.core.content.ContextCompat.startForegroundService(
-                appCtx,
-                Intent(appCtx, PlaybackService::class.java),
-            )
-        } catch (_: Exception) {
+    private fun playAtIndex(index: Int) {
+        if (index !in queue.indices) return
+        currentIndex = index
+        val song = queue[index]
+
+        resolveJob?.cancel()
+        runCatching {
+            player.stop()
+            player.clearMediaItems()
+        }
+
+        currentSong.value = song
+        durationMs.value = song.durationMs.toLong().coerceAtLeast(0L)
+        positionMs.value = 0L
+
+        val needsYt = YoutubeMusicSource.needsResolution(song)
+        val needsSpotify = SpotifyRepository.needsResolution(song)
+
+        if (!needsYt && !needsSpotify) {
+            isLoadingStream.value = false
+            runCatching {
+                player.setMediaItem(buildMediaItem(song, song.audioUrl))
+                player.prepare()
+                player.play()
+            }
+            return
+        }
+
+        // Ambil stream URL untuk 1 lagu yang diklik saja (tidak melompat ke lagu bawahnya)
+        isLoadingStream.value = true
+        resolveJob = scope.launch {
+            val resolved = runCatching {
+                if (needsYt) {
+                    YoutubeMusicSource.resolveSongAudioUrl(song)
+                } else {
+                    SpotifyRepository.resolveAudioUrl(song)
+                }
+            }.getOrNull()
+
+            isLoadingStream.value = false
+            if (resolved.isNullOrBlank()) return@launch
+
+            val updatedSong = song.copy(audioUrl = resolved)
+            if (index in queue.indices) {
+                queue[index] = updatedSong
+            }
+
+            runCatching {
+                player.setMediaItem(buildMediaItem(updatedSong, resolved))
+                player.prepare()
+                player.play()
+            }
         }
     }
 
@@ -137,8 +182,7 @@ object PlayerManager {
             play(songs, 0)
             return
         }
-        queue = queue + songs
-        player.addMediaItems(songs.map(::mediaItem))
+        queue.addAll(songs)
     }
 
     fun playNext(songs: List<Song>) {
@@ -147,69 +191,60 @@ object PlayerManager {
             play(songs, 0)
             return
         }
-        val insertAt = player.currentMediaItemIndex + 1
-        queue = queue.subList(0, insertAt) + songs + queue.subList(insertAt, queue.size)
-        player.addMediaItems(insertAt, songs.map(::mediaItem))
+        val insertAt = (currentIndex + 1).coerceAtMost(queue.size)
+        queue.addAll(insertAt, songs)
     }
 
     fun toggle() {
-        if (player.isPlaying) player.pause() else player.play()
-    }
-
-    fun next() { player.seekToNext() }
-
-    fun previous() { player.seekToPrevious() }
-
-    fun seekTo(position: Long) { player.seekTo(position) }
-
-    fun stop() {
-        player.stop()
-        queue = emptyList()
-        currentSong.value = null
-    }
-
-    /** Snapshot of the current queue (immutable). */
-    fun queue(): List<Song> = queue.toList()
-
-    // ── YouTube / Spotify lazy resolution ───────────────────────────────
-
-    private fun ensureResolved(song: Song) {
-        val needsYt = YoutubeMusicSource.needsResolution(song)
-        val needsSpotify = SpotifyRepository.needsResolution(song)
-        if (!needsYt && !needsSpotify) return
-
-        resolveJob?.cancel()
-        isLoadingStream.value = true
-        resolveJob = scope.launch {
-            val resolved = if (needsYt) {
-                YoutubeMusicSource.resolveSongAudioUrl(song)
+        if (isLoadingStream.value == true) return
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_IDLE && currentSong.value != null) {
+                playAtIndex(currentIndex)
             } else {
-                SpotifyRepository.resolveAudioUrl(song)
-            }
-            isLoadingStream.value = false
-            if (resolved == null) {
-                if (player.hasNextMediaItem()) player.seekToNext()
-                else player.stop()
-                return@launch
-            }
-            val idx = player.currentMediaItemIndex
-            val existing = player.getMediaItemAt(idx)
-            val newItem = existing.buildUpon().setUri(resolved).build()
-            player.replaceMediaItem(idx, newItem)
-            if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
-                player.prepare()
                 player.play()
             }
         }
     }
 
-    // ── Position ticker ─────────────────────────────────────────────────
+    fun next() {
+        if (queue.isEmpty()) return
+        val nextIndex = if (currentIndex + 1 < queue.size) currentIndex + 1 else 0
+        playAtIndex(nextIndex)
+    }
+
+    fun previous() {
+        if (queue.isEmpty()) return
+        if (player.currentPosition > 3000L) {
+            player.seekTo(0L)
+            return
+        }
+        val prevIndex = if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex
+        playAtIndex(prevIndex)
+    }
+
+    fun seekTo(position: Long) {
+        runCatching { player.seekTo(position) }
+    }
+
+    fun stop() {
+        resolveJob?.cancel()
+        runCatching {
+            player.stop()
+            player.clearMediaItems()
+        }
+        queue.clear()
+        currentSong.value = null
+    }
+
+    fun queue(): List<Song> = queue.toList()
 
     private fun startPositionTicker() {
         if (positionTicker?.isActive == true) return
         positionTicker = scope.launch {
             while (true) {
-                positionMs.value = player.currentPosition.coerceAtLeast(0)
+                positionMs.value = player.currentPosition.coerceAtLeast(0L)
                 kotlinx.coroutines.delay(500)
             }
         }
