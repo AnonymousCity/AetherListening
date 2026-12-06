@@ -1,0 +1,17 @@
+{
+  "name": "aetherlistening-music",
+  "version": "1.0.0",
+  "description": "AetherListening - Modern Ad-Free Music Player & YouTube Playlist Streamer",
+  "main": "www/index.html",
+  "scripts": {
+    "build": "echo 'Static build ready in www/'",
+    "cap:init": "npx cap init AetherListening com.aetherlistening.music --web-dir www",
+    "cap:add": "npx cap add android",
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.0.0",
+    "@capacitor/cli": "^6.0.0",
+    "@capacitor/core": "^6.0.0"
+  }
+}
