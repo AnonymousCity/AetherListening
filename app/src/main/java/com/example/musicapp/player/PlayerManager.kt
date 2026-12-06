@@ -1,6 +1,7 @@
 package com.example.musicapp.player
 
 import android.content.Context
+import android.widget.Toast
 import androidx.lifecycle.MutableLiveData
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -8,7 +9,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import com.example.musicapp.data.Song
 import com.example.musicapp.spotify.repository.SpotifyRepository
@@ -50,7 +53,15 @@ object PlayerManager {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        // Gunakan User-Agent browser agar stream googlevideo.com tidak menolak koneksi ExoPlayer (HTTP 403)
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
+
         player = ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -64,6 +75,7 @@ object PlayerManager {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
+                    isLoadingStream.value = false
                     val dur = player.duration
                     if (dur > 0) durationMs.value = dur
                 } else if (state == Player.STATE_ENDED) {
@@ -72,8 +84,10 @@ object PlayerManager {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Cegah aplikasi force close jika stream YouTube kadaluarsa / gagal dimuat
                 isLoadingStream.value = false
+                appContext?.let {
+                    Toast.makeText(it, "Stream error, mencoba memuat ulang...", Toast.LENGTH_SHORT).show()
+                }
             }
         })
 
@@ -149,7 +163,6 @@ object PlayerManager {
             return
         }
 
-        // Ambil stream URL untuk 1 lagu yang diklik saja (tidak melompat ke lagu bawahnya)
         isLoadingStream.value = true
         resolveJob = scope.launch {
             val resolved = runCatching {
@@ -160,18 +173,26 @@ object PlayerManager {
                 }
             }.getOrNull()
 
-            isLoadingStream.value = false
-            if (resolved.isNullOrBlank()) return@launch
+            if (resolved.isNullOrBlank()) {
+                isLoadingStream.value = false
+                appContext?.let {
+                    Toast.makeText(it, "Gagal memuat stream lagu ini, coba lagu lain", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
 
             val updatedSong = song.copy(audioUrl = resolved)
             if (index in queue.indices) {
                 queue[index] = updatedSong
             }
+            currentSong.value = updatedSong
 
             runCatching {
                 player.setMediaItem(buildMediaItem(updatedSong, resolved))
                 player.prepare()
                 player.play()
+            }.onFailure {
+                isLoadingStream.value = false
             }
         }
     }
@@ -200,7 +221,12 @@ object PlayerManager {
         if (player.isPlaying) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_IDLE && currentSong.value != null) {
+            val song = currentSong.value
+            // Jika ExoPlayer belum punya media item atau URL masih belum ter-resolve, muat ulang
+            if (player.mediaItemCount == 0 ||
+                player.playbackState == Player.STATE_IDLE ||
+                (song != null && YoutubeMusicSource.needsResolution(song))
+            ) {
                 playAtIndex(currentIndex)
             } else {
                 player.play()
@@ -230,6 +256,7 @@ object PlayerManager {
 
     fun stop() {
         resolveJob?.cancel()
+        isLoadingStream.value = false
         runCatching {
             player.stop()
             player.clearMediaItems()
