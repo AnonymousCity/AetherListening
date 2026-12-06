@@ -1,5 +1,6 @@
 package com.example.musicapp.ui.main
 
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -16,7 +17,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
-import com.example.musicapp.data.SessionManager
 import com.example.musicapp.databinding.ActivityMainBinding
 import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.ui.login.LoginActivity
@@ -28,7 +28,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
-    private lateinit var session: SessionManager
     private lateinit var adapter: SongAdapter
 
     private val colorLime = Color.parseColor("#D8F54A")
@@ -46,7 +45,6 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        session = SessionManager.get(this)
         bindUserInfo()
 
         adapter = SongAdapter { song, _ ->
@@ -104,11 +102,12 @@ class MainActivity : AppCompatActivity() {
         binding.navLibraryCard.setOnClickListener { selectTab(2) }
         binding.navProfileCard.setOnClickListener { selectTab(3) }
 
-        // Logout button on Profile Tab
+        // Logout button on Profile Tab (Tanpa memanggil session.clear())
         binding.btnLogout.setOnClickListener {
             PlayerManager.stop()
             runCatching { FirebaseAuth.getInstance().signOut() }
-            session.clear()
+            getSharedPreferences("music_app_session", Context.MODE_PRIVATE).edit().clear().apply()
+            getSharedPreferences("session_prefs", Context.MODE_PRIVATE).edit().clear().apply()
             startActivity(Intent(this, LoginActivity::class.java))
             finish()
         }
@@ -161,19 +160,17 @@ class MainActivity : AppCompatActivity() {
                 if (loading) "Memuat stream…" else PlayerManager.currentSong.value?.title.orEmpty()
         }
 
-        // Muat daftar lagu awal untuk Home ("Top daily playlists") jika belum ada
         if (viewModel.currentResults.isEmpty()) {
             viewModel.search("Chill Lofi Electronic Beats")
         }
     }
 
     private fun bindUserInfo() {
-        val user = session.getGoogleUser()
         val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
-        val name = user?.displayName ?: firebaseUser?.displayName ?: "Rakhan Alfiansyah"
-        val email = user?.email ?: firebaseUser?.email ?: "listener@musicapp.com"
-        val photo = user?.photoUrl ?: firebaseUser?.photoUrl?.toString()
+        val name = firebaseUser?.displayName?.takeIf { it.isNotBlank() } ?: "Rakhan Alfiansyah"
+        val email = firebaseUser?.email?.takeIf { it.isNotBlank() } ?: "rakanalfiansyah2008@gmail.com"
+        val photo = firebaseUser?.photoUrl?.toString()
 
         binding.tvHeaderName.text = name
         binding.tvProfileName.text = name
