@@ -1,4 +1,4 @@
-name: Build Android APK (AetherBeat)
+name: Build Android APK (AetherBeat v2)
 
 on:
   push:
@@ -15,21 +15,22 @@ jobs:
       - name: 1. Checkout Repository
         uses: actions/checkout@v4
 
-      - name: 2. Setup Node.js
+      - name: 2. Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: 3. Setup Java JDK 17 (Required for Android Gradle)
+      - name: 3. Setup Java JDK 21 (Compatible with Android SDK cmdline-tools 16.0 & Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: 4. Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: 4. Accept Android SDK Licenses Automatically
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: 5. Install Dependencies & Capacitor
+      - name: 5. Install Dependencies & Initialize Capacitor Android
         run: |
           npm install
           if [ ! -d "android" ]; then
@@ -37,20 +38,28 @@ jobs:
           fi
           npx cap sync android
 
-      - name: 6. Configure Android Internet & Cleartext Permissions
+      - name: 6. Configure Android Manifest (Internet & Cleartext Traffic)
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/<application/<application android:usesCleartextTraffic="true"/g' "$MANIFEST"
           fi
 
-      - name: 7. Build Debug APK with Gradle
+      - name: 7. Force Gradle Java 17 Target Compatibility
+        run: |
+           GRADLE_APP="android/app/build.gradle"
+          if [ -f "$GRADLE_APP" ]; then
+            echo "" >> "$GRADLE_APP"
+            echo "android { compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 } }" >> "$GRADLE_APP"
+          fi
+
+      - name: 8. Build Debug APK with Gradle
         working-directory: ./android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
-      - name: 8. Upload APK Artifact
+      - name: 9. Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AetherBeat-Android-APK
