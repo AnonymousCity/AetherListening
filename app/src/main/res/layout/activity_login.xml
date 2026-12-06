@@ -5,70 +5,293 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
-    android:padding="24dp">
+    android:background="#0E0B16"
+    android:clipChildren="false">
 
-    <ImageView
-        android:id="@+id/iv_logo"
-        android:layout_width="96dp"
-        android:layout_height="96dp"
-        android:contentDescription="@string/app_name"
-        android:src="@drawable/ic_music_note"
-        android:background="@drawable/circle_brand"
-        android:padding="20dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+    <!-- ==================== AMBIENT GLOW BACKGROUND ==================== -->
+    <!-- Lingkaran aksen ungu di pojok kiri atas -->
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="280dp"
+        android:layout_height="280dp"
+        android:layout_marginStart="-90dp"
+        android:layout_marginTop="-80dp"
+        android:alpha="0.22"
+        app:cardBackgroundColor="#C3A6FF"
+        app:cardCornerRadius="140dp"
+        app:cardElevation="0dp"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_bias="0.32"
-        app:tint="@android:color/white" />
+        app:strokeWidth="0dp" />
 
-    <TextView
-        android:id="@+id/tv_title"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="32dp"
-        android:text="@string/welcome_title"
-        android:textColor="@color/text_primary_dark"
-        android:textSize="36sp"
-        android:textStyle="bold"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/iv_logo" />
-
-    <TextView
-        android:id="@+id/tv_subtitle"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="@string/welcome_subtitle"
-        android:textColor="@color/text_secondary_dark"
-        android:textSize="16sp"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/tv_title" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btn_google_sign_in"
-        style="@style/Widget.MusicApp.Button.Primary"
-        android:layout_width="0dp"
-        android:layout_height="56dp"
-        android:layout_marginBottom="12dp"
-        android:text="@string/sign_in_with_google"
-        app:icon="@drawable/ic_google"
-        app:iconGravity="textStart"
-        app:iconPadding="12dp"
-        app:layout_constraintBottom_toTopOf="@id/btn_guest_skip"
+    <!-- Lingkaran aksen hijau lime di kanan tengah -->
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="220dp"
+        android:layout_height="220dp"
+        android:layout_marginTop="110dp"
+        android:layout_marginEnd="-80dp"
+        android:alpha="0.14"
+        app:cardBackgroundColor="#D8F54A"
+        app:cardCornerRadius="110dp"
+        app:cardElevation="0dp"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
+        app:layout_constraintTop_toTopOf="parent"
+        app:strokeWidth="0dp" />
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btn_guest_skip"
-        style="@style/Widget.Material3.Button.TextButton"
+    <!-- ==================== TOP STATUS BADGE ==================== -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/badge_top"
         android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_marginTop="48dp"
+        app:cardBackgroundColor="#1C1826"
+        app:cardCornerRadius="17dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:strokeColor="#33D8F54A"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp">
+
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                app:cardBackgroundColor="#D8F54A"
+                app:cardCornerRadius="4dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:letterSpacing="0.08"
+                android:text="YOUTUBE MUSIC ENGINE"
+                android:textColor="#D8F54A"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- ==================== HERO VINYL / ARTWORK SHOWCASE ==================== -->
+    <FrameLayout
+        android:id="@+id/hero_container"
+        android:layout_width="240dp"
+        android:layout_height="240dp"
+        android:layout_marginTop="28dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/badge_top">
+
+        <!-- Ring Luar Berlapis -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="220dp"
+            android:layout_height="220dp"
+            android:layout_gravity="center"
+            app:cardBackgroundColor="#161222"
+            app:cardCornerRadius="110dp"
+            app:cardElevation="0dp"
+            app:strokeColor="#26C3A6FF"
+            app:strokeWidth="1.5dp" />
+
+        <!-- Ring Tengah Ungu -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="172dp"
+            android:layout_height="172dp"
+            android:layout_gravity="center"
+            app:cardBackgroundColor="#24193A"
+            app:cardCornerRadius="86dp"
+            app:cardElevation="12dp"
+            app:strokeColor="#40D8F54A"
+            app:strokeWidth="2dp">
+
+            <!-- Lingkaran Inti Hijau Lime -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="92dp"
+                android:layout_height="92dp"
+                android:layout_gravity="center"
+                app:cardBackgroundColor="#D8F54A"
+                app:cardCornerRadius="46dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <ImageView
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_music_note"
+                    app:tint="#0E0B16" />
+            </com.google.android.material.card.MaterialCardView>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Floating Pill Kiri Bawah -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="16dp"
+            app:cardBackgroundColor="#C3A6FF"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="14dp"
+            app:strokeWidth="0dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="▶  Hi-Res Audio"
+                android:textColor="#14111F"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Floating Pill Kanan Atas -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="16dp"
+            android:layout_marginEnd="4dp"
+            app:cardBackgroundColor="#1C1826"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="14dp"
+            app:strokeColor="#33FFFFFF"
+            app:strokeWidth="1dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="♫  Unlimited"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </com.google.android.material.card.MaterialCardView>
+    </FrameLayout>
+
+    <!-- ==================== HEADLINE & SUBTITLE ==================== -->
+    <LinearLayout
+        android:id="@+id/text_container"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="24dp"
-        android:text="@string/continue_as_guest"
-        android:textColor="@color/text_secondary_dark"
+        android:layout_marginHorizontal="28dp"
+        android:layout_marginTop="16dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/hero_container">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:lineSpacingExtra="2dp"
+            android:text="Feel Every Beat,"
+            android:textColor="#FFFFFF"
+            android:textSize="30sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="Stream Without Limits."
+            android:textColor="#D8F54A"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:lineSpacingExtra="4dp"
+            android:text="Cari jutaan lagu resmi, putar di latar belakang, dan nikmati musik favoritmu langsung dari YouTube Music."
+            android:textColor="#9A93A8"
+            android:textSize="13.5sp" />
+    </LinearLayout>
+
+    <!-- ==================== BOTTOM LOGIN CARD ==================== -->
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="20dp"
+        android:layout_marginBottom="28dp"
+        app:cardBackgroundColor="#171321"
+        app:cardCornerRadius="28dp"
+        app:cardElevation="0dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
+        app:layout_constraintStart_toStartOf="parent"
+        app:strokeColor="#1FFFFFFF"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="22dp">
+
+            <!-- Tombol Utama: Continue with Google (Lime Pill) -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_google_sign_in"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Continue with Google"
+                android:textAllCaps="false"
+                android:textColor="#0E0B16"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                app:backgroundTint="#D8F54A"
+                app:cornerRadius="28dp"
+                app:icon="@drawable/ic_google"
+                app:iconGravity="textStart"
+                app:iconPadding="12dp"
+                app:iconSize="20dp"
+                app:iconTint="@null" />
+
+            <!-- Tombol Kedua: Masuk sebagai Tamu (Dark Outlined Pill) -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_guest_skip"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="12dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Masuk tanpa login (Tamu)"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:backgroundTint="#211C30"
+                app:cornerRadius="26dp"
+                app:strokeColor="#33C3A6FF"
+                app:strokeWidth="1dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Tanpa perlu akun Spotify • Langsung siap diputar"
+                android:textColor="#756E85"
+                android:textSize="11.5sp" />
+
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>
