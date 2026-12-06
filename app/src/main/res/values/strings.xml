@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MusicApp</string>
+    <string name="welcome_title">MusicApp</string>
+    <string name="welcome_subtitle">Dengarkan musik indie dan artis favoritmu</string>
+    <string name="sign_in_with_google">Masuk dengan Google</string>
+    <string name="continue_as_guest">Lewati sebagai tamu</string>
+
+    <string name="hint_search">Cari lagu atau artis…</string>
+    <string name="spotify_connect">Connect Spotify</string>
+
+    <string name="loading_stream">Memuat stream…</string>
+
+    <!--
+      The OAuth Web Client ID for Google Sign-In.
+      Replace this value with the "Web client (auto created by Google Service)"
+      ID from Firebase Console → Project Settings → Authentication → Sign-in method → Google.
+      Do NOT commit the real value to a public repo.
+    -->
+    <string name="default_web_client_id">YOUR_WEB_CLIENT_ID_HERE</string>
+</resources>

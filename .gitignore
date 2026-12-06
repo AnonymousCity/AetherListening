@@ -1,0 +1,35 @@
+# ── Gradle / build output ────────────────────────────────────────────────
+.gradle/
+build/
+app/build/
+captures/
+.cxx/
+
+# ── Android Studio / IntelliJ ────────────────────────────────────────────
+*.iml
+.idea/
+local.properties
+.DS_Store
+
+# ── Keystore (jangan commit secrets) ────────────────────────────────────
+*.jks
+*.keystore
+ci-debug.keystore
+
+# ── Firebase / Google credentials ───────────────────────────────────────
+# google-services.json berisi Firebase config per-app; taruh manual di
+# app/, jangan commit.
+app/google-services.json
+
+# ── Native tools cache ──────────────────────────────────────────────────
+.kotlin/
+
+# ── Logs / crash dumps ──────────────────────────────────────────────────
+*.log
+hs_err_pid*
+
+# ── OS junk ─────────────────────────────────────────────────────────────
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/

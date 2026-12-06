@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Persist Google + Spotify session across auto-backup so the user
+         does not have to re-login after a reinstall. -->
+    <include domain="sharedpref" path="musicapp_session.xml" />
+</full-backup-content>
