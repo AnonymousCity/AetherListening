@@ -1,6 +1,8 @@
 package com.example.musicapp.ui.main
 
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -14,16 +16,24 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
+import com.example.musicapp.data.SessionManager
 import com.example.musicapp.databinding.ActivityMainBinding
 import com.example.musicapp.player.PlayerManager
+import com.example.musicapp.ui.login.LoginActivity
 import com.example.musicapp.ui.player.PlayerActivity
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
+    private lateinit var session: SessionManager
     private lateinit var adapter: SongAdapter
+
+    private val colorLime = Color.parseColor("#D8F54A")
+    private val colorSurface = Color.parseColor("#1C1826")
+    private val colorMuted = Color.parseColor("#9A93A8")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,12 +46,17 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
+        session = SessionManager.get(this)
+        bindUserInfo()
+
         adapter = SongAdapter { song, _ ->
-            PlayerManager.play(viewModel.currentResults, viewModel.currentResults.indexOf(song))
+            val idx = viewModel.currentResults.indexOf(song).coerceAtLeast(0)
+            PlayerManager.play(viewModel.currentResults, idx)
         }
         binding.rvResults.layoutManager = LinearLayoutManager(this)
         binding.rvResults.adapter = adapter
 
+        // Search input listener
         binding.etSearch.setOnEditorActionListener { v, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 viewModel.search(v.text.toString())
@@ -49,15 +64,63 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        // Status YouTube Music aktif tanpa perlu login
-        binding.btnSpotifyConnect.text = "YouTube Music ✓"
-        binding.btnSpotifyConnect.isEnabled = false
+        // Top bar buttons
+        binding.btnTopSearch.setOnClickListener { selectTab(1) }
+        binding.btnTopLiked.setOnClickListener { selectTab(2) }
+        binding.btnSpotifyConnect.setOnClickListener { selectTab(1) }
 
-        // Observe search results.
+        // Category Chips on Home
+        binding.chipAll.setOnClickListener {
+            highlightChip(0)
+            viewModel.search("Top Hits Music Audio")
+        }
+        binding.chipNew.setOnClickListener {
+            highlightChip(1)
+            viewModel.search("New Release Music Official Audio")
+        }
+        binding.chipTrending.setOnClickListener {
+            highlightChip(2)
+            viewModel.search("Trending Music Indonesia Global")
+        }
+        binding.chipTop.setOnClickListener {
+            highlightChip(3)
+            viewModel.search("Global Top 50 Songs Audio")
+        }
+
+        // Discover weekly card play button
+        val playBanner = View.OnClickListener {
+            if (viewModel.currentResults.isNotEmpty()) {
+                PlayerManager.play(viewModel.currentResults, 0)
+            } else {
+                viewModel.search("Discover Weekly Chill Electronic")
+            }
+        }
+        binding.cardDiscover.setOnClickListener(playBanner)
+        binding.btnBannerPlay.setOnClickListener(playBanner)
+
+        // Bottom Navigation 4 Tabs
+        binding.navHomeCard.setOnClickListener { selectTab(0) }
+        binding.navSearchCard.setOnClickListener { selectTab(1) }
+        binding.navLibraryCard.setOnClickListener { selectTab(2) }
+        binding.navProfileCard.setOnClickListener { selectTab(3) }
+
+        // Logout button on Profile Tab
+        binding.btnLogout.setOnClickListener {
+            PlayerManager.stop()
+            runCatching { FirebaseAuth.getInstance().signOut() }
+            session.clear()
+            startActivity(Intent(this, LoginActivity::class.java))
+            finish()
+        }
+
+        // Observe search results
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.results.collect { songs ->
                     adapter.submit(songs)
+                    songs.firstOrNull()?.coverUrl?.let { url ->
+                        Glide.with(this@MainActivity).load(url).into(binding.ivBannerCover)
+                    }
                 }
             }
         }
@@ -70,7 +133,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Observe the mini-player.
+        // Mini-player controls
         binding.miniPlayer.root.setOnClickListener {
             startActivity(Intent(this, PlayerActivity::class.java))
         }
@@ -96,6 +159,89 @@ class MainActivity : AppCompatActivity() {
         PlayerManager.isLoadingStream.observe(this) { loading ->
             binding.miniPlayer.tvTitle.text =
                 if (loading) "Memuat stream…" else PlayerManager.currentSong.value?.title.orEmpty()
+        }
+
+        // Muat daftar lagu awal untuk Home ("Top daily playlists") jika belum ada
+        if (viewModel.currentResults.isEmpty()) {
+            viewModel.search("Chill Lofi Electronic Beats")
+        }
+    }
+
+    private fun bindUserInfo() {
+        val user = session.getGoogleUser()
+        val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+
+        val name = user?.displayName ?: firebaseUser?.displayName ?: "Rakhan Alfiansyah"
+        val email = user?.email ?: firebaseUser?.email ?: "listener@musicapp.com"
+        val photo = user?.photoUrl ?: firebaseUser?.photoUrl?.toString()
+
+        binding.tvHeaderName.text = name
+        binding.tvProfileName.text = name
+        binding.tvProfileEmail.text = email
+
+        if (!photo.isNullOrBlank()) {
+            Glide.with(this).load(photo).into(binding.ivHeaderAvatar)
+            Glide.with(this).load(photo).into(binding.ivProfileAvatar)
+        }
+    }
+
+    private fun highlightChip(selectedIndex: Int) {
+        val cards = listOf(binding.chipAll, binding.chipNew, binding.chipTrending, binding.chipTop)
+        val texts = listOf(binding.tvChipAll, binding.tvChipNew, binding.tvChipTrending, binding.tvChipTop)
+        cards.forEachIndexed { i, card ->
+            val active = i == selectedIndex
+            card.setCardBackgroundColor(if (active) colorLime else colorSurface)
+            texts[i].setTextColor(if (active) Color.BLACK else Color.WHITE)
+        }
+    }
+
+    private fun selectTab(index: Int) {
+        val navCards = listOf(
+            binding.navHomeCard,
+            binding.navSearchCard,
+            binding.navLibraryCard,
+            binding.navProfileCard
+        )
+        val navIcons = listOf(
+            binding.ivNavHome,
+            binding.ivNavSearch,
+            binding.ivNavLibrary,
+            binding.ivNavProfile
+        )
+
+        navCards.forEachIndexed { i, card ->
+            val active = i == index
+            card.setCardBackgroundColor(if (active) colorLime else Color.TRANSPARENT)
+            navIcons[i].imageTintList = ColorStateList.valueOf(if (active) Color.BLACK else colorMuted)
+        }
+
+        when (index) {
+            0 -> { // Home
+                binding.contentMain.visibility = View.VISIBLE
+                binding.profileContainer.visibility = View.GONE
+                binding.homeHeaderGroup.visibility = View.VISIBLE
+                binding.searchBoxCard.visibility = View.GONE
+                binding.tvSectionTitle.text = "Top daily playlists"
+            }
+            1 -> { // Search
+                binding.contentMain.visibility = View.VISIBLE
+                binding.profileContainer.visibility = View.GONE
+                binding.homeHeaderGroup.visibility = View.GONE
+                binding.searchBoxCard.visibility = View.VISIBLE
+                binding.etSearch.requestFocus()
+            }
+            2 -> { // Library / Queue
+                binding.contentMain.visibility = View.VISIBLE
+                binding.profileContainer.visibility = View.GONE
+                binding.homeHeaderGroup.visibility = View.GONE
+                binding.searchBoxCard.visibility = View.GONE
+                val q = PlayerManager.queue()
+                if (q.isNotEmpty()) adapter.submit(q)
+            }
+            3 -> { // Profile
+                binding.contentMain.visibility = View.GONE
+                binding.profileContainer.visibility = View.VISIBLE
+            }
         }
     }
 }
