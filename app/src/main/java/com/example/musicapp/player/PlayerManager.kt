@@ -27,6 +27,7 @@ object PlayerManager {
     lateinit var player: ExoPlayer
         private set
 
+    private lateinit var httpDataSourceFactory: DefaultHttpDataSource.Factory
     private var mediaSession: MediaSession? = null
     private var appContext: Context? = null
 
@@ -53,9 +54,8 @@ object PlayerManager {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        // Gunakan User-Agent browser agar stream googlevideo.com tidak menolak koneksi ExoPlayer (HTTP 403)
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
+        httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(15_000)
@@ -86,7 +86,11 @@ object PlayerManager {
             override fun onPlayerError(error: PlaybackException) {
                 isLoadingStream.value = false
                 appContext?.let {
-                    Toast.makeText(it, "Stream error, mencoba memuat ulang...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        it,
+                        "Gagal memutar (${error.errorCodeName}), mencoba lagu berikutnya...",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         })
@@ -155,6 +159,7 @@ object PlayerManager {
 
         if (!needsYt && !needsSpotify) {
             isLoadingStream.value = false
+            httpDataSourceFactory.setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
             runCatching {
                 player.setMediaItem(buildMediaItem(song, song.audioUrl))
                 player.prepare()
@@ -176,10 +181,17 @@ object PlayerManager {
             if (resolved.isNullOrBlank()) {
                 isLoadingStream.value = false
                 appContext?.let {
-                    Toast.makeText(it, "Gagal memuat stream lagu ini, coba lagu lain", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        it,
+                        "Gagal memuat stream lagu ini, coba lagu lain",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
                 return@launch
             }
+
+            // Samakan User-Agent ExoPlayer dengan client Innertube yang berhasil mendapatkan URL
+            httpDataSourceFactory.setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
 
             val updatedSong = song.copy(audioUrl = resolved)
             if (index in queue.indices) {
@@ -222,7 +234,6 @@ object PlayerManager {
             player.pause()
         } else {
             val song = currentSong.value
-            // Jika ExoPlayer belum punya media item atau URL masih belum ter-resolve, muat ulang
             if (player.mediaItemCount == 0 ||
                 player.playbackState == Player.STATE_IDLE ||
                 (song != null && YoutubeMusicSource.needsResolution(song))
