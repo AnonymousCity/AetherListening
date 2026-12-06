@@ -47,7 +47,7 @@ object YoutubeMusicSource {
                         )
                     }
             }.getOrElse { error ->
-                Log.w(TAG, "searchSongs failed for '$query': ${error.message}")
+                Log.w(TAG, "searchSongs failed for '$query':${error.message}")
                 emptyList()
             }
         }
@@ -73,7 +73,7 @@ object YoutubeMusicSource {
                 val first = infoItems.firstOrNull() ?: return@runCatching null
                 first.url
             }.getOrElse { error ->
-                Log.w(TAG, "findFirstWatchUrl failed for '$query': ${error.message}")
+                Log.w(TAG, "findFirstWatchUrl failed for '$query':${error.message}")
                 null
             }
         }
@@ -97,7 +97,7 @@ object YoutubeMusicSource {
                         .firstOrNull()
                         ?.content
             }.getOrElse { error ->
-                Log.w(TAG, "resolveStreamUrl failed for '$watchUrl': ${error.message}")
+                Log.w(TAG, "resolveStreamUrl failed for '$watchUrl':${error.message}")
                 null
             }
         }
