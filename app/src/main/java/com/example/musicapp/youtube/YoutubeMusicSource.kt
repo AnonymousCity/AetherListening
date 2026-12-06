@@ -15,10 +15,6 @@ object YoutubeMusicSource {
     private const val QUERY_SUFFIX = " topic"
     private const val PLACEHOLDER_PREFIX = "yt:"
 
-    /**
-     * Mencari daftar lagu langsung dari YouTube menggunakan NewPipeExtractor
-     * dan mengubahnya menjadi daftar [Song] dengan audioUrl placeholder "yt:<watchUrl>".
-     */
     suspend fun searchSongs(query: String, limit: Int = 20): List<Song> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -47,16 +43,14 @@ object YoutubeMusicSource {
                         )
                     }
             }.getOrElse { error ->
-                Log.w(TAG, "searchSongs failed for '$query':${error.message}")
+                Log.w(TAG, "searchSongs failed for '$query': ${error.message}")
                 emptyList()
             }
         }
 
-    /** Mengecek apakah Song membutuhkan resolusi URL stream YouTube sebelum diputar. */
     fun needsResolution(song: Song): Boolean =
         song.audioUrl.startsWith(PLACEHOLDER_PREFIX)
 
-    /** Mengubah audioUrl placeholder "yt:<watchUrl>" menjadi direct audio stream URL. */
     suspend fun resolveSongAudioUrl(song: Song): String? {
         if (!needsResolution(song)) return song.audioUrl
         val watchUrl = song.audioUrl.removePrefix(PLACEHOLDER_PREFIX)
@@ -73,7 +67,7 @@ object YoutubeMusicSource {
                 val first = infoItems.firstOrNull() ?: return@runCatching null
                 first.url
             }.getOrElse { error ->
-                Log.w(TAG, "findFirstWatchUrl failed for '$query':${error.message}")
+                Log.w(TAG, "findFirstWatchUrl failed for '$query': ${error.message}")
                 null
             }
         }
@@ -88,16 +82,15 @@ object YoutubeMusicSource {
                         .firstOrNull()
                 if (audioOnly != null) return@runCatching audioOnly.content
 
-                info.videoOnlyStreams
-                    .sortedByDescending { it.bitrate }
+                // Fallback ke muxed stream (videoStreams di NewPipeExtractor)
+                info.videoStreams
                     .firstOrNull()
                     ?.content
-                    ?: info.muxedStreams
-                        .sortedByDescending { it.bitrate }
+                    ?: info.videoOnlyStreams
                         .firstOrNull()
                         ?.content
             }.getOrElse { error ->
-                Log.w(TAG, "resolveStreamUrl failed for '$watchUrl':${error.message}")
+                Log.w(TAG, "resolveStreamUrl failed for '$watchUrl': ${error.message}")
                 null
             }
         }
