@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MusicApp</string>
-    <string name="welcome_title">MusicApp</string>
+    <string name="app_name">AetherListening</string>
+    <string name="welcome_title">AetherListening</string>
     <string name="welcome_subtitle">Dengarkan musik indie dan artis favoritmu</string>
     <string name="sign_in_with_google">Masuk dengan Google</string>
     <string name="continue_as_guest">Lewati sebagai tamu</string>
@@ -17,5 +17,5 @@
       ID from Firebase Console → Project Settings → Authentication → Sign-in method → Google.
       Do NOT commit the real value to a public repo.
     -->
-    <string name="default_web_client_id">YOUR_WEB_CLIENT_ID_HERE</string>
+    <string name="default_web_client_id">1097066276946-mmlqc58c5e53v9csfua0rgfl8rugr3gl.apps.googleusercontent.com</string>
 </resources>
