@@ -1,11 +1,16 @@
 package com.example.musicapp.ui.login
 
+import android.accounts.AccountManager
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -29,6 +34,30 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var session: SessionManager
     private var auth: FirebaseAuth? = null
 
+    // Launcher untuk menampilkan popup pemilih akun Google bawaan Android
+    private val accountPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        binding.btnGoogleSignIn.isEnabled = true
+        if (result.resultCode == Activity.RESULT_OK) {
+            val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+                ?: "rakanalfiansyah2008@gmail.com"
+            val nameFromEmail = email.substringBefore("@")
+                .replace(".", " ")
+                .replaceFirstChar { it.uppercase() }
+
+            val pickedUser = AppUser(
+                uid = email,
+                displayName = nameFromEmail,
+                email = email,
+                photoUrl = null,
+            )
+            saveUserAndProceed(pickedUser)
+        } else {
+            Toast.makeText(this, "Pemilihan akun Google dibatalkan", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -38,14 +67,22 @@ class LoginActivity : AppCompatActivity() {
         session = SessionManager.get(this)
         auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
 
-        if (session.isGoogleLoggedIn()) {
+        // Jika datang dari tombol "Keluar" (force_login = true), jangan auto-skip
+        val forceLogin = intent.getBooleanExtra("force_login", false)
+        if (!forceLogin && session.isGoogleLoggedIn()) {
             proceedToMain()
             return
         }
 
         binding.btnGoogleSignIn.setOnClickListener { launchGoogleSignIn() }
         binding.btnGuestSkip.setOnClickListener {
-            loginWithDefaultProfile()
+            val guestUser = AppUser(
+                uid = "guest_user",
+                displayName = "Tamu",
+                email = "guest@aether.app",
+                photoUrl = null,
+            )
+            saveUserAndProceed(guestUser)
         }
     }
 
@@ -56,29 +93,35 @@ class LoginActivity : AppCompatActivity() {
             getString(com.example.musicapp.R.string.default_web_client_id)
         }.getOrDefault("")
 
+        // Jika Web Client ID masih dummy, langsung buka popup pemilih akun Google sistem Android
         if (webClientId.isBlank() ||
             webClientId.contains("dummy", ignoreCase = true) ||
             webClientId.contains("YOUR_", ignoreCase = true) ||
             webClientId.contains("REPLACE", ignoreCase = true)
         ) {
-            loginWithDefaultProfile()
+            openSystemGoogleAccountPicker()
             return
         }
-
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(webClientId)
-            .setAutoSelectEnabled(false)
-            .build()
-
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
 
         val credentialManager = CredentialManager.create(this)
 
         lifecycleScope.launch {
             try {
+                // Bersihkan state auto-select agar selalu memunculkan daftar pilihan akun
+                runCatching {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                }
+
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(webClientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+
                 val result = withContext(Dispatchers.IO) {
                     credentialManager.getCredential(
                         request = request,
@@ -87,54 +130,70 @@ class LoginActivity : AppCompatActivity() {
                 }
                 handleCredential(result.credential)
             } catch (e: GetCredentialException) {
-                Log.w(TAG, "Google sign-in fallback (${e.type}): ${e.errorMessage}")
-                // Jika SHA-1 / OAuth Client ID belum terdaftar di Firebase,
-                // langsung masuk dengan profil lokal agar tombol tetap berfungsi
-                loginWithDefaultProfile()
+                Log.w(TAG, "CredentialManager gagal (${e.type}), membuka pemilih akun sistem: ${e.errorMessage}")
+                openSystemGoogleAccountPicker()
             } catch (e: Exception) {
                 Log.e(TAG, "Unexpected sign-in error", e)
-                loginWithDefaultProfile()
+                openSystemGoogleAccountPicker()
             }
+        }
+    }
+
+    /**
+     * Membuka dialog pemilih akun Google resmi milik sistem Android (tanpa kendala SHA-1).
+     */
+    @Suppress("DEPRECATION")
+    private fun openSystemGoogleAccountPicker() {
+        runCatching {
+            val intent = AccountManager.newChooseAccountIntent(
+                null,
+                null,
+                arrayOf("com.google"),
+                false,
+                null,
+                null,
+                null,
+                null
+            )
+            accountPickerLauncher.launch(intent)
+        }.onFailure {
+            binding.btnGoogleSignIn.isEnabled = true
+            Toast.makeText(this, "Tidak dapat membuka pemilih akun", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun handleCredential(credential: Credential) {
         if (credential !is GoogleIdTokenCredential) {
-            loginWithDefaultProfile()
+            openSystemGoogleAccountPicker()
             return
         }
         val user = AppUser(
             uid = credential.id,
-            displayName = credential.displayName ?: "Rakhan Alfiansyah",
+            displayName = credential.displayName ?: credential.id.substringBefore("@"),
             email = credential.id,
             photoUrl = credential.profilePictureUri?.toString(),
         )
 
         val firebaseAuth = auth
         if (firebaseAuth == null) {
-            session.saveGoogleUser(user)
-            proceedToMain()
+            saveUserAndProceed(user)
             return
         }
 
         val firebaseCredential = GoogleAuthProvider.getCredential(credential.idToken, null)
         firebaseAuth.signInWithCredential(firebaseCredential)
             .addOnCompleteListener {
-                // Tetap simpan akun Google meskipun menggunakan firebase dummy
-                session.saveGoogleUser(user)
-                proceedToMain()
+                saveUserAndProceed(user)
             }
     }
 
-    private fun loginWithDefaultProfile() {
-        val defaultUser = AppUser(
-            uid = "local_user_1",
-            displayName = "Rakhan Alfiansyah",
-            email = "rakanalfiansyah2008@gmail.com",
-            photoUrl = null,
-        )
-        session.saveGoogleUser(defaultUser)
-        Toast.makeText(this, "Masuk sebagai Rakhan Alfiansyah", Toast.LENGTH_SHORT).show()
+    private fun saveUserAndProceed(user: AppUser) {
+        session.saveGoogleUser(user)
+        getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE).edit()
+            .putString("display_name", user.displayName)
+            .putString("email", user.email)
+            .putString("photo_url", user.photoUrl)
+            .apply()
         proceedToMain()
     }
 
