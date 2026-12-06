@@ -3,9 +3,9 @@ package com.example.musicapp.ui.login
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -23,26 +23,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Mandatory gate: the user must sign in with Google before reaching
- * [MainActivity]. Uses the modern Credential Manager (replaces the
- * deprecated GoogleSignInClient) and Firebase Auth as the backend identity.
- *
- * Flow:
- *   1. If a Google session is already cached in [SessionManager], skip
- *      straight to MainActivity.
- *   2. Otherwise show the "Continue with Google" button; on tap, launch the
- *      Credential Manager bottom sheet.
- *   3. Exchange the returned Google ID token for a Firebase credential and
- *      sign in to Firebase.
- *   4. Persist the user via [SessionManager.saveGoogleUser] and start
- *      MainActivity.
- */
 class LoginActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityLoginBinding
-    private val auth = FirebaseAuth.getInstance()
-    private val session = SessionManager.get(this)
+    private lateinit var session: SessionManager
+    private var auth: FirebaseAuth? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,27 +35,39 @@ class LoginActivity : AppCompatActivity() {
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        // Skip the gate if the user already signed in previously.
-        if (session.isGoogleLoggedIn() && auth.currentUser != null) {
+        // Inisialisasi setelah super.onCreate() agar Context tidak null
+        session = SessionManager.get(this)
+        auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
+
+        // Lewati halaman login jika user sudah pernah login sebelumnya
+        if (session.isGoogleLoggedIn()) {
             proceedToMain()
             return
         }
 
         binding.btnGoogleSignIn.setOnClickListener { launchGoogleSignIn() }
         binding.btnGuestSkip.setOnClickListener {
-            // Optional: allow a guest mode that bypasses Google. Comment out
-            // the body (or delete the button in XML) to force Google sign-in.
-            // proceedToMain()
+            // Tombol masuk tanpa login (Guest Mode) diaktifkan
+            proceedToMain()
         }
     }
 
     private fun launchGoogleSignIn() {
         binding.btnGoogleSignIn.isEnabled = false
 
-        // The web client ID is the OAuth client you created in the Firebase
-        // Console (Project Settings → "Web client ID"). Put it in a string
-        // resource so it can be overridden per build flavor.
-        val webClientId = getString(com.example.musicapp.R.string.default_web_client_id)
+        val webClientId = runCatching {
+            getString(com.example.musicapp.R.string.default_web_client_id)
+        }.getOrDefault("")
+
+        if (webClientId.isBlank() || webClientId.contains("dummy", ignoreCase = true)) {
+            Toast.makeText(
+                this,
+                "Firebase menggunakan konfigurasi dummy, masuk sebagai Guest...",
+                Toast.LENGTH_SHORT
+            ).show()
+            proceedToMain()
+            return
+        }
 
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
@@ -109,9 +106,13 @@ class LoginActivity : AppCompatActivity() {
             binding.btnGoogleSignIn.isEnabled = true
             return
         }
-        // Hand the ID token to Firebase.
+        val firebaseAuth = auth
+        if (firebaseAuth == null) {
+            proceedToMain()
+            return
+        }
         val firebaseCredential = GoogleAuthProvider.getCredential(credential.idToken, null)
-        auth.signInWithCredential(firebaseCredential)
+        firebaseAuth.signInWithCredential(firebaseCredential)
             .addOnCompleteListener { task ->
                 if (!task.isSuccessful) {
                     Log.e(TAG, "Firebase signInWithCredential failed", task.exception)
