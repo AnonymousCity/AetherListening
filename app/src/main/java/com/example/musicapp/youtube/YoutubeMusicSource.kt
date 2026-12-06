@@ -19,25 +19,44 @@ object YoutubeMusicSource {
     private const val QUERY_SUFFIX = " topic"
     private const val PLACEHOLDER_PREFIX = "yt:"
 
-    /**
-     * Daftar konfigurasi Innertube Client yang digunakan oleh aplikasi open-source
-     * YouTube Music di GitHub (InnerTune / Metrolist / SimpMusic) untuk mendapatkan
-     * direct URL di `adaptiveFormats` tanpa signatureCipher / poToken.
-     */
+    @Volatile
+    private var cachedVisitorData: String? = null
+
+    @Volatile
+    var lastResolvedUserAgent: String =
+        "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+        private set
+
+    @Volatile
+    var lastErrorReason: String = ""
+        private set
+
     private data class InnertubeClient(
         val clientName: String,
         val clientVersion: String,
         val clientId: String,
         val userAgent: String,
-        val osName: String,
-        val osVersion: String,
+        val osName: String = "",
+        val osVersion: String = "",
         val deviceMake: String = "",
         val deviceModel: String = "",
         val androidSdkVersion: Int? = null,
+        val isEmbedded: Boolean = false,
     )
 
     private val CLIENTS = listOf(
-        // 1. ANDROID_VR: Paling stabil, memberikan direct URL tanpa poToken & tanpa cipher
+        // 1. IOS Client (dengan visitorData) - Paling andal untuk lagu Official seperti The 1975
+        InnertubeClient(
+            clientName = "IOS",
+            clientVersion = "19.45.4",
+            clientId = "5",
+            userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+            osName = "iPhone",
+            osVersion = "18.1.0.22B83",
+            deviceMake = "Apple",
+            deviceModel = "iPhone16,2"
+        ),
+        // 2. ANDROID_VR Client (dengan visitorData)
         InnertubeClient(
             clientName = "ANDROID_VR",
             clientVersion = "1.60.19",
@@ -49,40 +68,34 @@ object YoutubeMusicSource {
             deviceModel = "Quest 3",
             androidSdkVersion = 32
         ),
-        // 2. IOS: Fallback utama kedua untuk lagu official label
+        // 3. ANDROID_MUSIC (YouTube Music Android Client)
         InnertubeClient(
-            clientName = "IOS",
-            clientVersion = "19.45.4",
-            clientId = "5",
-            userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
-            osName = "iPhone",
-            osVersion = "18.1.0.22B83",
-            deviceMake = "Apple",
-            deviceModel = "iPhone16,2"
-        ),
-        // 3. ANDROID_TESTSUITE: Fallback ketiga
-        InnertubeClient(
-            clientName = "ANDROID_TESTSUITE",
-            clientVersion = "1.9",
-            clientId = "30",
-            userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 14; en_US) gzip",
+            clientName = "ANDROID_MUSIC",
+            clientVersion = "7.27.52",
+            clientId = "21",
+            userAgent = "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US) gzip",
             osName = "Android",
             osVersion = "14",
             androidSdkVersion = 34
+        ),
+        // 4. TVHTML5_SIMPLY_EMBEDDED_PLAYER (Bebas blokir bot untuk banyak video musik)
+        InnertubeClient(
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            clientId = "85",
+            userAgent = "Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
+            isEmbedded = true
         )
     )
 
-    /**
-     * Hasil resolusi yang menyimpan URL audio beserta User-Agent client yang cocok
-     * agar server googlevideo.com tidak menolak ExoPlayer (HTTP 403).
-     */
-    var lastResolvedUserAgent: String =
-        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-        private set
+    private val INVIDIOUS_INSTANCES = listOf(
+        "https://inv.nadeko.net",
+        "https://invidious.nerdvpn.de",
+        "https://yewtu.be"
+    )
 
     suspend fun searchSongs(query: String, limit: Int = 20): List<Song> =
         withContext(Dispatchers.IO) {
-            // 1. Coba cari menggunakan Innertube Search API terlebih dahulu (sangat cepat)
             val innertubeResults = runCatching { searchViaInnertube(query.trim(), limit) }
                 .getOrNull()
                 .orEmpty()
@@ -90,7 +103,6 @@ object YoutubeMusicSource {
                 return@withContext innertubeResults
             }
 
-            // 2. Fallback ke NewPipeExtractor jika Innertube search gagal
             runCatching {
                 val youtube = ServiceList.YouTube
                 val search = youtube.getSearchExtractor(query.trim())
@@ -139,69 +151,168 @@ object YoutubeMusicSource {
 
     suspend fun resolveStreamUrl(watchUrl: String): String? =
         withContext(Dispatchers.IO) {
+            lastErrorReason = ""
             val videoId = extractVideoId(watchUrl)
             if (videoId.isNullOrBlank()) {
-                Log.w(TAG, "Gagal membaca videoId dari: $watchUrl")
+                lastErrorReason = "Invalid videoId"
                 return@withContext null
             }
 
-            // 1. Coba berurutan dengan Innertube Clients (ANDROID_VR -> IOS -> ANDROID_TESTSUITE)
+            // 1. Coba NewPipeExtractor terlebih dahulu (jika versi NewPipe mendukung)
+            val newPipeUrl = runCatching {
+                val fullUrl = "https://www.youtube.com/watch?v=$videoId"
+                val info = StreamInfo.getInfo(ServiceList.YouTube, fullUrl)
+                val m4a = info.audioStreams
+                    .filter { !it.content.isNullOrBlank() && it.format?.suffix?.equals("m4a", true) == true }
+                    .maxByOrNull { it.averageBitrate }
+                    ?.content
+                m4a ?: info.audioStreams
+                    .filter { !it.content.isNullOrBlank() }
+                    .maxByOrNull { it.averageBitrate }
+                    ?.content
+            }.onFailure {
+                lastErrorReason = "NP: ${it.javaClass.simpleName}"
+            }.getOrNull()
+
+            if (!newPipeUrl.isNullOrBlank()) {
+                lastResolvedUserAgent =
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+                return@withContext newPipeUrl
+            }
+
+            // 2. Ambil visitorData resmi dari YouTube agar Innertube tidak terkena LOGIN_REQUIRED
+            val visitorData = getOrFetchVisitorData()
+
+            // 3. Coba berurutan dengan Innertube Clients + visitorData
             for (client in CLIENTS) {
                 val streamUrl = runCatching {
-                    fetchInnertubeStream(videoId, client)
+                    fetchInnertubeStream(videoId, client, visitorData)
                 }.onFailure {
-                    Log.w(TAG, "Client ${client.clientName} gagal untuk $videoId: ${it.message}")
+                    Log.w(TAG, "Client ${client.clientName} error: ${it.message}")
                 }.getOrNull()
 
                 if (!streamUrl.isNullOrBlank()) {
                     lastResolvedUserAgent = client.userAgent
-                    Log.d(TAG, "Stream berhasil didapat via ${client.clientName} untuk $videoId")
                     return@withContext streamUrl
                 }
             }
 
-            // 2. Fallback terakhir ke NewPipeExtractor jika semua client di atas gagal
-            runCatching {
-                val fullUrl = if (watchUrl.startsWith("http")) watchUrl
-                else "https://www.youtube.com/watch?v=$videoId"
-                val info = StreamInfo.getInfo(ServiceList.YouTube, fullUrl)
-                info.audioStreams
-                    .filter { !it.content.isNullOrBlank() }
-                    .maxByOrNull { it.averageBitrate }
-                    ?.content
-            }.getOrNull()
+            // 4. Jika visitorData kedaluwarsa, refresh visitorData sekali lalu coba IOS lagi
+            cachedVisitorData = null
+            val freshVisitor = getOrFetchVisitorData()
+            if (!freshVisitor.isNullOrBlank()) {
+                val retryIos = runCatching {
+                    fetchInnertubeStream(videoId, CLIENTS.first(), freshVisitor)
+                }.getOrNull()
+                if (!retryIos.isNullOrBlank()) {
+                    lastResolvedUserAgent = CLIENTS.first().userAgent
+                    return@withContext retryIos
+                }
+            }
+
+            // 5. Fallback ke Invidious API
+            for (baseUrl in INVIDIOUS_INSTANCES) {
+                val invUrl = fetchFromInvidious(baseUrl, videoId)
+                if (!invUrl.isNullOrBlank()) {
+                    lastResolvedUserAgent = "Mozilla/5.0"
+                    return@withContext invUrl
+                }
+            }
+
+            null
         }
 
     /**
-     * Memanggil endpoint internal YouTube `/youtubei/v1/player` seperti aplikasi InnerTune/Metrolist.
+     * Mengambil token `visitorData` resmi dari YouTube (`sw.js_data` / `visitor_id`)
+     * persis seperti yang dilakukan InnerTune & Metrolist di GitHub.
      */
-    private fun fetchInnertubeStream(videoId: String, client: InnertubeClient): String? {
+    private fun getOrFetchVisitorData(): String? {
+        cachedVisitorData?.let { return it }
+
+        // Cara 1: Endpoint sw.js_data (sangat ringan & cepat)
+        val fromSwJs = runCatching {
+            val conn = (URL("https://www.youtube.com/sw.js_data").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
+            }
+            if (conn.responseCode in 200..299) {
+                val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                val clean = raw.removePrefix(")]}'\n").removePrefix(")]}'")
+                val arr = JSONArray(clean)
+                arr.optJSONArray(0)
+                    ?.optJSONArray(2)
+                    ?.optJSONArray(0)
+                    ?.optJSONArray(0)
+                    ?.optString(13)
+                    ?.takeIf { it.isNotBlank() }
+            } else null
+        }.getOrNull()
+
+        if (!fromSwJs.isNullOrBlank()) {
+            cachedVisitorData = fromSwJs
+            return fromSwJs
+        }
+
+        // Cara 2: Regex dari halaman YouTube embed
+        val fromHtml = runCatching {
+            val conn = (URL("https://www.youtube.com/embed").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            val html = conn.inputStream.bufferedReader().use { it.readText() }
+            Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
+        }.getOrNull()
+
+        if (!fromHtml.isNullOrBlank()) {
+            cachedVisitorData = fromHtml
+        }
+        return cachedVisitorData
+    }
+
+    private fun fetchInnertubeStream(
+        videoId: String,
+        client: InnertubeClient,
+        visitorData: String?,
+    ): String? {
         val url = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        val clientJson = JSONObject().apply {
+            put("clientName", client.clientName)
+            put("clientVersion", client.clientVersion)
+            put("hl", "en")
+            put("gl", "US")
+            put("utcOffsetMinutes", 0)
+            if (client.osName.isNotEmpty()) put("osName", client.osName)
+            if (client.osVersion.isNotEmpty()) put("osVersion", client.osVersion)
+            if (client.deviceMake.isNotEmpty()) put("deviceMake", client.deviceMake)
+            if (client.deviceModel.isNotEmpty()) put("deviceModel", client.deviceModel)
+            if (client.androidSdkVersion != null) put("androidSdkVersion", client.androidSdkVersion)
+            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
+        }
+
+        val contextJson = JSONObject().apply {
+            put("client", clientJson)
+            if (client.isEmbedded) {
+                put(
+                    "thirdParty",
+                    JSONObject().apply {
+                        put("embedUrl", "https://www.youtube.com/watch?v=$videoId")
+                    }
+                )
+            }
+        }
+
         val payload = JSONObject().apply {
             put("videoId", videoId)
+            put("context", contextJson)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
-            put(
-                "context",
-                JSONObject().apply {
-                    put(
-                        "client",
-                        JSONObject().apply {
-                            put("clientName", client.clientName)
-                            put("clientVersion", client.clientVersion)
-                            put("hl", "en")
-                            put("gl", "US")
-                            put("osName", client.osName)
-                            put("osVersion", client.osVersion)
-                            if (client.deviceMake.isNotEmpty()) put("deviceMake", client.deviceMake)
-                            if (client.deviceModel.isNotEmpty()) put("deviceModel", client.deviceModel)
-                            if (client.androidSdkVersion != null) {
-                                put("androidSdkVersion", client.androidSdkVersion)
-                            }
-                        }
-                    )
-                }
-            )
         }.toString().toByteArray(Charsets.UTF_8)
 
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -215,20 +326,33 @@ object YoutubeMusicSource {
             setRequestProperty("X-Goog-Api-Format-Version", "2")
             setRequestProperty("X-YouTube-Client-Name", client.clientId)
             setRequestProperty("X-YouTube-Client-Version", client.clientVersion)
-            setRequestProperty("Origin", "https://www.youtube.com")
+            if (!visitorData.isNullOrBlank()) {
+                setRequestProperty("X-Goog-Visitor-Id", visitorData)
+            }
         }
 
         conn.outputStream.use { it.write(payload) }
 
         val code = conn.responseCode
-        if (code !in 200..299) return null
+        if (code !in 200..299) {
+            lastErrorReason = "${client.clientName} HTTP $code"
+            return null
+        }
 
         val responseText = conn.inputStream.bufferedReader().use { it.readText() }
         val root = JSONObject(responseText)
 
-        val playability = root.optJSONObject("playabilityStatus")?.optString("status")
-        if (playability != null && playability != "OK") {
-            Log.w(TAG, "Client ${client.clientName} playabilityStatus=$playability")
+        // Simpan visitorData baru jika YouTube memberikannya di responseContext
+        root.optJSONObject("responseContext")?.optString("visitorData")?.takeIf { it.isNotBlank() }?.let {
+            cachedVisitorData = it
+        }
+
+        val playabilityObj = root.optJSONObject("playabilityStatus")
+        val status = playabilityObj?.optString("status")
+        if (status != null && status != "OK") {
+            val reason = playabilityObj.optString("reason", status)
+            lastErrorReason = "${client.clientName}: $status ($reason)"
+            Log.w(TAG, "Client ${client.clientName} rejected: $status - $reason")
             return null
         }
 
@@ -236,7 +360,6 @@ object YoutubeMusicSource {
         val adaptiveFormats = streamingData.optJSONArray("adaptiveFormats")
         val regularFormats = streamingData.optJSONArray("formats")
 
-        // Cari stream audio terbaik (prioritaskan audio/mp4 itag 140 karena paling cepat & kompatibel di ExoPlayer)
         var bestUrl: String? = null
         var bestScore = -1
 
@@ -256,9 +379,9 @@ object YoutubeMusicSource {
 
                 var score = bitrate
                 if (itag == 140 || mime.contains("audio/mp4")) {
-                    score += 500_000 // Prioritas utama: M4A (AAC)
+                    score += 500_000
                 } else if (isAudioOnly) {
-                    score += 200_000 // Prioritas kedua: WebM/Opus audio
+                    score += 200_000
                 }
 
                 if (score > bestScore) {
@@ -276,9 +399,37 @@ object YoutubeMusicSource {
         return bestUrl
     }
 
-    /**
-     * Pencarian lagu langsung lewat Innertube `/youtubei/v1/search` (WEB_REMIX / YouTube Music).
-     */
+    private fun fetchFromInvidious(baseUrl: String, videoId: String): String? =
+        runCatching {
+            val conn = (URL("$baseUrl/api/v1/videos/$videoId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val adaptive = json.optJSONArray("adaptiveFormats") ?: return null
+
+            var bestUrl: String? = null
+            var bestScore = -1
+            for (i in 0 until adaptive.length()) {
+                val item = adaptive.optJSONObject(i) ?: continue
+                val type = item.optString("type", "")
+                val url = item.optString("url", "")
+                val bitrate = item.optInt("bitrate", 0)
+                if (url.isNotBlank() && type.startsWith("audio/")) {
+                    val score = if (type.contains("mp4") || type.contains("m4a")) bitrate + 100_000 else bitrate
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestUrl = url
+                    }
+                }
+            }
+            bestUrl
+        }.getOrNull()
+
     private fun searchViaInnertube(query: String, limit: Int): List<Song> {
         val url = URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
         val payload = JSONObject().apply {
@@ -352,58 +503,4 @@ object YoutubeMusicSource {
             ?.optJSONObject(0)
             ?.optString("text", "")
             .orEmpty()
-        if (title.isBlank()) return null
-
-        val artist = vr.optJSONObject("ownerText")
-            ?.optJSONArray("runs")
-            ?.optJSONObject(0)
-            ?.optString("text", "")
-            ?.removeSuffix(" - Topic")
-            ?.trim()
-            .orEmpty()
-            .ifEmpty { "YouTube Music" }
-
-        val lengthText = vr.optJSONObject("lengthText")?.optString("simpleText", "").orEmpty()
-        if (lengthText.isBlank()) return null // Lewati live stream tanpa durasi
-        val durationMs = parseDurationMs(lengthText)
-
-        val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-        val coverUrl = if (thumbs != null && thumbs.length() > 0) {
-            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")
-        } else {
-            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        }
-
-        val watchUrl = "https://www.youtube.com/watch?v=$videoId"
-        return Song(
-            id = "yt:$watchUrl",
-            title = title,
-            artist = artist,
-            audioUrl = "$PLACEHOLDER_PREFIX$watchUrl",
-            coverUrl = coverUrl,
-            durationMs = durationMs,
-            source = Song.Source.YOUTUBE,
-        )
-    }
-
-    private fun parseDurationMs(text: String): Int {
-        val parts = text.split(":").mapNotNull { it.trim().toIntOrNull() }
-        val seconds = when (parts.size) {
-            2 -> parts[0] * 60 + parts[1]
-            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-            else -> 0
-        }
-        return seconds * 1000
-    }
-
-    private fun extractVideoId(watchUrl: String): String? =
-        runCatching {
-            val cleaned = watchUrl.removePrefix(PLACEHOLDER_PREFIX).trim()
-            if (cleaned.length == 11 && !cleaned.contains("/") && !cleaned.contains("?")) {
-                return@runCatching cleaned
-            }
-            val uri = Uri.parse(cleaned)
-            uri.getQueryParameter("v")
-                ?: uri.lastPathSegment?.takeIf { it.length == 11 }
-        }.getOrNull()
-}
+        if (title.isBlank
