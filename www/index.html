@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AetherListening</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: #07090e;
+      color: #f8fafc;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: #0f131d; }
+    ::-webkit-scrollbar-thumb { background: #26304a; border-radius: 99px; }
+    .glass {
+      background: rgba(15, 20, 32, 0.78);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    @keyframes pulse-bar {
+      0%, 100% { transform: scaleY(0.3); }
+      50% { transform: scaleY(1); }
+    }
+    .eq-bar {
+      width: 3px;
+      height: 14px;
+      background: #10b981;
+      border-radius: 2px;
+      display: inline-block;
+      margin: 0 1px;
+      animation: pulse-bar 0.8s infinite ease-in-out;
+    }
+    .eq-bar:nth-child(2) { animation-delay: 0.2s; }
+    .eq-bar:nth-child(3) { animation-delay: 0.4s; }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col justify-between">
+
+  <!-- TOP BAR -->
+  <header class="glass px-4 py-3 flex items-center justify-between z-20 shrink-0">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+        <svg class="w-5 h-5 text-slate-950" fill="currentColor" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-1.5">
+          <h1 class="font-extrabold text-base tracking-tight bg-gradient-to-r from-white via-emerald-200 to-cyan-300 bg-clip-text text-transparent">AetherListening</h1>
+          <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">APK v1.0</span>
+        </div>
+        <p class="text-[11px] text-slate-400">Zero Ads • Local & YouTube Stream</p>
+      </div>
+    </div>
+
+    <button onclick="openModal()" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 active:scale-95 transition">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+      <span>+ Lagu YouTube</span>
+    </button>
+  </header>
+
+  <!-- SEARCH & FILTER TABS -->
+  <div class="px-4 pt-3 pb-2 bg-[#07090e] shrink-0 space-y-2.5">
+    <div class="relative">
+      <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z"/></svg>
+      <input id="searchInput" oninput="renderSongs()" type="text" placeholder="Cari lagu, artis, atau playlist YouTube..." class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/90 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60" />
+    </div>
+    <div id="categoryTabs" class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"></div>
+  </div>
+
+  <!-- MAIN SONG LIST & HIDDEN/MINI YOUTUBE EMBED -->
+  <main class="flex-1 overflow-y-auto px-4 pb-36 space-y-3">
+    <!-- YouTube Active Frame Container -->
+    <div id="ytFrameWrapper" class="hidden rounded-2xl overflow-hidden border border-emerald-500/30 bg-slate-950 shadow-xl">
+      <div class="px-3 py-1.5 bg-slate-900/90 flex items-center justify-between text-[11px] text-emerald-300">
+        <span>YouTube Direct Stream Active</span>
+        <button onclick="toggleYtVideo()" class="text-slate-400 hover:text-white underline text-[10px]">Sembunyikan Video</button>
+      </div>
+      <div id="ytPlayerContainer" class="aspect-video w-full bg-black"></div>
+    </div>
+
+    <!-- Track Counter -->
+    <div class="flex items-center justify-between pt-1">
+      <h2 id="listTitle" class="text-xs font-bold uppercase tracking-wider text-slate-400">Semua Lagu</h2>
+      <span id="songCount" class="text-[11px] text-slate-500 font-medium">0 lagu</span>
+    </div>
+
+    <!-- Songs Container -->
+    <div id="songsList" class="space-y-2"></div>
+  </main>
+
+  <!-- BOTTOM PLAYER BAR -->
+  <footer class="fixed bottom-0 left-0 right-0 glass px-4 pt-2.5 pb-4 z-30 border-t border-white/10">
+    <!-- Progress slider -->
+    <div class="flex items-center gap-2 mb-2">
+      <span id="currTime" class="text-[10px] text-slate-400 w-8">0:00</span>
+      <input id="seekBar" type="range" min="0" max="100" value="0" oninput="seekAudio(this.value)" class="flex-1 accent-emerald-400 h-1 bg-slate-800 rounded-lg cursor-pointer" />
+      <span id="totalTime" class="text-[10px] text-slate-400 w-8 text-right">0:00</span>
+    </div>
+
+    <div class="flex items-center justify-between gap-3">
+      <!-- Track Info -->
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <img id="nowCover" src="https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=200&q=80" class="w-11 h-11 rounded-xl object-cover border border-white/10 shrink-0" alt="cover"/>
+        <div class="min-w-0 flex-1">
+          <p id="nowTitle" class="font-bold text-xs text-white truncate">Pilih lagu untuk diputar</p>
+          <p id="nowArtist" class="text-[11px] text-slate-400 truncate">AetherListening</p>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="prevSong()" class="p-2 rounded-full text-slate-300 hover:text-white active:scale-90">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+        <button id="playBtn" onclick="togglePlay()" class="w-11 h-11 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shadow-lg shadow-emerald-500/30 active:scale-90 transition">
+          <svg id="playIcon" class="w-5 h-5 ml-0.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button onclick="nextSong()" class="p-2 rounded-full text-slate-300 hover:text-white active:scale-90">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL IMPORT YOUTUBE -->
+  <div id="ytModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="glass w-full max-w-md rounded-2xl p-5 space-y-4 border border-white/15">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-sm text-white">Tambah Lagu / Playlist dari YouTube</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="text-[11px] text-slate-300 block mb-1">Link YouTube atau ID Video</label>
+          <input id="ytUrl" type="text" placeholder="Contoh: https://youtu.be/jfKfPfyJRdk" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <div>
+          <label class="text-[11px] text-slate-300 block mb-1">Judul Lagu</label>
+          <input id="ytTitle" type="text" placeholder="Contoh: Lofi Hip Hop Radio" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <div>
+          <label class="text-[11px] text-slate-300 block mb-1">Nama Artis / Channel</label>
+          <input id="ytArtist" type="text" placeholder="Contoh: Lofi Girl" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-xs text-slate-300">Batal</button>
+        <button onclick="addYoutubeSong()" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs">Simpan ke Aplikasi</button>
+      </div>
+    </div>
+  </div>
+
+  <audio id="audioEngine" preload="metadata"></audio>
+
+  <script>
+    const defaultSongs = [
+      { id: "s1", title: "Midnight Cyber Drive", artist: "Aether Synth", category: "Synthwave", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3", cover: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=200&q=80", fav: true },
+      { id: "s2", title: "Tokyo Rain Lo-Fi", artist: "Kuro Beats", category: "Lo-Fi", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3", cover: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=200&q=80", fav: false },
+      { id: "s3", title: "Neon Horizon", artist: "Nova Pulse", category: "Electronic", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3", cover: "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=200&q=80", fav: true },
+      { id: "s4", title: "Coffee Shop Breeze", artist: "Acoustic Soul", category: "Acoustic", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3", cover: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=200&q=80", fav: false },
+      { id: "s5", title: "Starlight Odyssey", artist: "Cosmic Wave", category: "Synthwave", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3", cover: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=200&q=80", fav: false },
+      { id: "s6", title: "After Hours Chill", artist: "Velvet Groove", category: "Lo-Fi", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3", cover: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=200&q=80", fav: false },
+      { id: "s7", title: "Emerald Bassline", artist: "SubZero", category: "Electronic", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-7.mp3", cover: "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=200&q=80", fav: false },
+      { id: "s8", title: "Sunset Highway", artist: "Drift Tones", category: "Indie", type: "audio", url: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3", cover: "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=200&q=80", fav: false },
+      { id: "yt1", title: "Lofi Hip Hop Radio - Beats to Relax/Study", artist: "Lofi Girl (YouTube)", category: "YouTube", type: "youtube", ytId: "jfKfPfyJRdk", cover: "https://img.youtube.com/vi/jfKfPfyJRdk/hqdefault.jpg", fav: true },
+      { id: "yt2", title: "Synthwave Radio - ChillSynth FM", artist: "Lofi Girl Synth (YouTube)", category: "YouTube", type: "youtube", ytId: "4xDzrJKXOOY", cover: "https://img.youtube.com/vi/4xDzrJKXOOY/hqdefault.jpg", fav: false }
+    ];
+
+    let songs = JSON.parse(localStorage.getItem("aetherbeat_songs")) || defaultSongs;
+    let activeCategory = "Semua";
+    let currentIndex = -1;
+    let isPlaying = false;
+    const audio = document.getElementById("audioEngine");
+
+    const categories = ["Semua", "Favorit", "YouTube", "Synthwave", "Lo-Fi", "Electronic", "Acoustic", "Indie"];
+
+    function saveStorage() {
+      localStorage.setItem("aetherbeat_songs", JSON.stringify(songs));
+    }
+
+    function renderCategories() {
+      const container = document.getElementById("categoryTabs");
+      container.innerHTML = categories.map(cat => `
+        <button onclick="setCategory('${cat}')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+          activeCategory === cat
+            ? 'bg-emerald-400 text-slate-950 shadow shadow-emerald-500/30'
+            : 'bg-slate-900 text-slate-400 border border-slate-800'
+        }">${cat}</button>
+      `).join("");
+    }
+
+    function setCategory(cat) {
+      activeCategory = cat;
+      document.getElementById("listTitle").innerText = cat === "Semua" ? "Semua Lagu" : `Kategori • ${cat}`;
+      renderCategories();
+      renderSongs();
+    }
+
+    function getFilteredSongs() {
+      const q = document.getElementById("searchInput").value.toLowerCase();
+      return songs.filter(s => {
+        const matchCat = activeCategory === "Semua"
+          ? true
+          : activeCategory === "Favorit"
+          ? s.fav
+          : s.category === activeCategory;
+        const matchQ = s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q);
+        return matchCat && matchQ;
+      });
+    }
+
+    function renderSongs() {
+      const list = getFilteredSongs();
+      document.getElementById("songCount").innerText = `${list.length} lagu`;
+      const container = document.getElementById("songsList");
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="text-center py-12 text-xs text-slate-500">Tidak ada lagu ditemukan.</div>`;
+        return;
+      }
+
+      container.innerHTML = list.map(song => {
+        const realIdx = songs.findIndex(x => x.id === song.id);
+        const active = realIdx === currentIndex;
+        return `
+          <div onclick="playSong(${realIdx})" class="p-2.5 rounded-2xl flex items-center justify-between gap-3 cursor-pointer transition border ${
+            active ? 'bg-emerald-500/15 border-emerald-500/40' : 'bg-slate-900/60 border-white/5 hover:bg-slate-900'
+          }">
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <div class="relative shrink-0">
+                <img src="${song.cover}" class="w-12 h-12 rounded-xl object-cover" alt="${song.title}"/>
+                ${song.type === 'youtube' ? `<span class="absolute -bottom-1 -right-1 bg-red-600 text-white text-[9px] font-bold px-1 rounded">YT</span>` : ''}
+              </div>
+              <div class="min-w-0 flex-1">
+                <p class="font-bold text-xs ${active ? 'text-emerald-300' : 'text-white'} truncate">${song.title}</p>
+                <p class="text-[11px] text-slate-400 truncate">${song.artist} • <span class="text-slate-500">${song.category}</span></p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              ${active && isPlaying ? `<div><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span></div>` : ''}
+              <button onclick="event.stopPropagation(); toggleFav('${song.id}')" class="p-1.5 text-sm ${song.fav ? 'text-emerald-400' : 'text-slate-600'}">♥</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function playSong(idx) {
+      currentIndex = idx;
+      const song = songs[idx];
+      document.getElementById("nowTitle").innerText = song.title;
+      document.getElementById("nowArtist").innerText = song.artist;
+      document.getElementById("nowCover").src = song.cover;
+
+      const ytWrapper = document.getElementById("ytFrameWrapper");
+      const ytContainer = document.getElementById("ytPlayerContainer");
+
+      if (song.type === "youtube") {
+        audio.pause();
+        ytWrapper.classList.remove("hidden");
+        ytContainer.innerHTML = `<iframe class="w-full h-full" src="https://www.youtube.com/embed/${song.ytId}?autoplay=1&playsinline=1" frameborder="0" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
+        isPlaying = true;
+      } else {
+        ytWrapper.classList.add("hidden");
+        ytContainer.innerHTML = "";
+        audio.src = song.url;
+        audio.play();
+        isPlaying = true;
+      }
+      updatePlayIcon();
+      renderSongs();
+    }
+
+    function togglePlay() {
+      if (currentIndex === -1) {
+        playSong(0);
+        return;
+      }
+      const song = songs[currentIndex];
+      if (song.type === "youtube") {
+        const ytWrapper = document.getElementById("ytFrameWrapper");
+        ytWrapper.classList.toggle("hidden");
+        return;
+      }
+      if (audio.paused) {
+        audio.play();
+        isPlaying = true;
+      } else {
+        audio.pause();
+        isPlaying = false;
+      }
+      updatePlayIcon();
+      renderSongs();
+    }
+
+    function updatePlayIcon() {
+      const icon = document.getElementById("playIcon");
+      if (isPlaying) {
+        icon.innerHTML = `<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>`;
+      } else {
+        icon.innerHTML = `<path d="M8 5v14l11-7z"/>`;
+      }
+    }
+
+    function nextSong() {
+      if (songs.length === 0) return;
+      const next = (currentIndex + 1) % songs.length;
+      playSong(next);
+    }
+
+    function prevSong() {
+      if (songs.length === 0) return;
+      const prev = (currentIndex - 1 + songs.length) % songs.length;
+      playSong(prev);
+    }
+
+    function toggleFav(id) {
+      const item = songs.find(s => s.id === id);
+      if (item) {
+        item.fav = !item.fav;
+        saveStorage();
+        renderSongs();
+      }
+    }
+
+    function toggleYtVideo() {
+      document.getElementById("ytFrameWrapper").classList.add("hidden");
+    }
+
+    audio.addEventListener("timeupdate", () => {
+      if (!audio.duration) return;
+      const pct = (audio.currentTime / audio.duration) * 100;
+      document.getElementById("seekBar").value = pct;
+      document.getElementById("currTime").innerText = formatTime(audio.currentTime);
+      document.getElementById("totalTime").innerText = formatTime(audio.duration);
+    });
+
+    audio.addEventListener("ended", () => nextSong());
+
+    function seekAudio(val) {
+      if (audio.duration) {
+        audio.currentTime = (val / 100) * audio.duration;
+      }
+    }
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    function openModal() {
+      document.getElementById("ytModal").classList.remove("hidden");
+      document.getElementById("ytModal").classList.add("flex");
+    }
+
+    function closeModal() {
+      document.getElementById("ytModal").classList.add("hidden");
+      document.getElementById("ytModal").classList.remove("flex");
+    }
+
+    function extractYoutubeId(input) {
+      const reg = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+      const match = input.match(reg);
+      if (match && match[1]) return match[1];
+      if (input.trim().length === 11) return input.trim();
+      return null;
+    }
+
+    function addYoutubeSong() {
+      const rawUrl = document.getElementById("ytUrl").value.trim();
+      const title = document.getElementById("ytTitle").value.trim() || "YouTube Track";
+      const artist = document.getElementById("ytArtist").value.trim() || "YouTube Stream";
+      const ytId = extractYoutubeId(rawUrl);
+
+      if (!ytId) {
+        alert("Link atau ID YouTube tidak valid!");
+        return;
+      }
+
+      const newTrack = {
+        id: "yt_" + Date.now(),
+        title,
+        artist,
+        category: "YouTube",
+        type: "youtube",
+        ytId,
+        cover: `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
+        fav: false
+      };
+
+      songs.unshift(newTrack);
+      saveStorage();
+      closeModal();
+      setCategory("YouTube");
+      playSong(0);
+    }
+
+    renderCategories();
+    renderSongs();
+  </script>
+</body>
+</html>
