@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:scrollbars="none">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="20dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/avatar" android:layout_width="48dp" android:layout_height="48dp"
+                android:scaleType="centerCrop" app:shapeAppearanceOverlay="@style/Circle" />
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginStart="12dp" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Welcome back" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                <TextView android:id="@+id/tvName" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
+                    android:textColor="@color/text_primary" android:textSize="20sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <ImageView android:id="@+id/btnSearch" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/bg_round_surface" android:padding="10dp"
+                android:src="@drawable/ic_search" />
+            <ImageView android:id="@+id/btnHeart" android:layout_width="40dp" android:layout_height="40dp"
+                android:layout_marginStart="8dp" android:background="@drawable/bg_round_surface"
+                android:padding="10dp" android:src="@drawable/ic_heart" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnYt" android:layout_width="wrap_content" android:layout_height="40dp"
+                android:layout_marginStart="8dp" android:insetTop="0dp" android:insetBottom="0dp"
+                android:text="+ YT" android:textColor="@color/black" android:textStyle="bold"
+                app:backgroundTint="@color/accent_lime" app:cornerRadius="20dp" />
+        </LinearLayout>
+
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="20dp" android:scrollbars="none">
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/chipGroup" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" app:selectionRequired="true"
+                app:singleLine="true" app:singleSelection="true">
+                <com.google.android.material.chip.Chip android:id="@+id/chipAll" style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:checked="true" android:text="All" android:textColor="@color/chip_text"
+                    app:checkedIconVisible="false" app:chipBackgroundColor="@color/chip_bg" app:chipStrokeWidth="0dp" />
+                <com.google.android.material.chip.Chip android:id="@+id/chipNew" style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="New Release" android:textColor="@color/chip_text"
+                    app:checkedIconVisible="false" app:chipBackgroundColor="@color/chip_bg" app:chipStrokeWidth="0dp" />
+                <com.google.android.material.chip.Chip android:id="@+id/chipTrending" style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Trending" android:textColor="@color/chip_text"
+                    app:checkedIconVisible="false" app:chipBackgroundColor="@color/chip_bg" app:chipStrokeWidth="0dp" />
+                <com.google.android.material.chip.Chip android:id="@+id/chipTop" style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Top" android:textColor="@color/chip_text"
+                    app:checkedIconVisible="false" app:chipBackgroundColor="@color/chip_bg" app:chipStrokeWidth="0dp" />
+            </com.google.android.material.chip.ChipGroup>
+        </HorizontalScrollView>
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="20dp" android:text="Curated &amp; trending"
+            android:textColor="@color/text_primary" android:textSize="18sp" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="200dp"
+            android:layout_marginTop="12dp" android:background="@drawable/bg_card_gradient"
+            android:orientation="horizontal">
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent"
+                android:layout_weight="1.3" android:orientation="vertical" android:padding="20dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Discover weekly" android:textColor="#1A0B2E"
+                    android:textSize="22sp" android:textStyle="bold" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:text="Lagu terpopuler minggu ini."
+                    android:textColor="#3D3552" android:textSize="13sp" />
+                <Space android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:gravity="center_vertical" android:orientation="horizontal">
+                    <ImageView android:id="@+id/btnPlayAll" android:layout_width="52dp" android:layout_height="52dp"
+                        android:background="@drawable/bg_btn_black_circle" android:padding="14dp"
+                        android:src="@drawable/ic_play" />
+                    <ImageView android:id="@+id/btnLikeFeatured" android:layout_width="38dp" android:layout_height="38dp"
+                        android:layout_marginStart="10dp" android:background="@drawable/bg_round_surface"
+                        android:padding="9dp" android:src="@drawable/ic_heart" />
+                    <ImageView android:id="@+id/btnAddQueue" android:layout_width="38dp" android:layout_height="38dp"
+                        android:layout_marginStart="8dp" android:background="@drawable/bg_round_surface"
+                        android:padding="9dp" android:src="@drawable/ic_add" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/ivFeatured" android:layout_width="0dp" android:layout_height="match_parent"
+                android:layout_weight="1" android:scaleType="centerCrop"
+                app:shapeAppearanceOverlay="@style/RightRounded" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="24dp" android:orientation="horizontal">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="Top daily playlists"
+                android:textColor="@color/text_primary" android:textSize="18sp" />
+            <TextView android:id="@+id/tvSeeAll" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:text="See all"
+                android:textColor="@color/text_secondary" android:textSize="14sp" />
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rv" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:nestedScrollingEnabled="false"
+            app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="20dp">
+
+    <EditText android:id="@+id/etSearch" android:layout_width="match_parent"
+        android:layout_height="52dp" android:background="@drawable/bg_search_input"
+        android:drawableStart="@drawable/ic_search" android:drawablePadding="12dp"
+        android:drawableTint="@color/text_secondary" android:hint="Cari lagu atau artis"
+        android:imeOptions="actionSearch" android:inputType="text" android:maxLines="1"
+        android:paddingStart="16dp" android:paddingEnd="16dp"
+        android:textColor="@color/text_primary" android:textColorHint="@color/text_secondary" />
+
+    <TextView android:id="@+id/tvEmpty" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="32dp"
+        android:gravity="center" android:text="Tidak ada hasil"
+        android:textColor="@color/text_secondary" android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rv" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_marginTop="12dp" android:layout_weight="1"
+        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+</LinearLayout>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/bg_player" android:clickable="true" android:focusable="true"
+    android:gravity="center_horizontal" android:orientation="vertical" android:padding="24dp">
+
+    <RelativeLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+        <ImageView android:id="@+id/btnClose" android:layout_width="40dp" android:layout_height="40dp"
+            android:background="@drawable/bg_round_surface" android:padding="8dp"
+            android:src="@drawable/ic_expand_more" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_centerInParent="true" android:text="Now Playing"
+            android:textColor="@color/text_secondary" android:textSize="14sp" />
+        <ImageView android:id="@+id/btnLike" android:layout_width="40dp" android:layout_height="40dp"
+            android:layout_alignParentEnd="true" android:background="@drawable/bg_round_surface"
+            android:padding="9dp" android:src="@drawable/ic_heart" />
+    </RelativeLayout>
+
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/cover" android:layout_width="280dp" android:layout_height="280dp"
+        android:layout_marginTop="40dp" android:scaleType="centerCrop"
+        app:shapeAppearanceOverlay="@style/Circle" />
+
+    <TextView android:id="@+id/tvTitle" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="32dp"
+        android:ellipsize="end" android:gravity="center" android:maxLines="1"
+        android:textColor="@color/text_primary" android:textSize="22sp" android:textStyle="bold" />
+    <TextView android:id="@+id/tvArtist" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="4dp"
+        android:gravity="center" android:textColor="@color/text_secondary" android:textSize="15sp" />
+
+    <Space android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+    <SeekBar android:id="@+id/seek" android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:progressTint="@color/accent_lime" android:thumbTint="@color/accent_lime" />
+    <RelativeLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+        <TextView android:id="@+id/tvPos" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="0:00"
+            android:textColor="@color/text_secondary" android:textSize="12sp" />
+        <TextView android:id="@+id/tvDur" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_alignParentEnd="true"
+            android:text="0:00" android:textColor="@color/text_secondary" android:textSize="12sp" />
+    </RelativeLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="20dp" android:layout_marginBottom="24dp"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:id="@+id/btnShuffle" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:padding="12dp" android:src="@drawable/ic_shuffle" />
+        <ImageView android:id="@+id/btnPrev" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:padding="10dp" android:src="@drawable/ic_prev" />
+        <ImageView android:id="@+id/btnPlay" android:layout_width="68dp" android:layout_height="68dp"
+            android:background="@drawable/bg_lime_circle" android:padding="18dp"
+            android:src="@drawable/ic_pause" app:tint="@color/black" />
+        <ImageView android:id="@+id/btnNext" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:padding="10dp" android:src="@drawable/ic_next" />
+        <ImageView android:id="@+id/btnRepeat" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:padding="12dp" android:src="@drawable/ic_repeat" />
+    </LinearLayout>
+</LinearLayout>
