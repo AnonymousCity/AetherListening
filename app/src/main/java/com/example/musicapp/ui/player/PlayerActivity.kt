@@ -1,11 +1,14 @@
 package com.example.musicapp.ui.player
 
+import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import android.widget.SeekBar
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.media3.common.Player
 import com.bumptech.glide.Glide
 import com.example.musicapp.databinding.ActivityPlayerBinding
 import com.example.musicapp.player.PlayerManager
@@ -14,6 +17,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPlayerBinding
     private var userSeeking = false
+    private var isLiked = false
+    private val colorLime = Color.parseColor("#D8F54A")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,6 +35,28 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnNext.setOnClickListener { PlayerManager.next() }
         binding.btnPrev.setOnClickListener { PlayerManager.previous() }
         binding.btnBack.setOnClickListener { finish() }
+
+        binding.btnLikeCard.setOnClickListener {
+            isLiked = !isLiked
+            binding.tvHeart.text = if (isLiked) "♥" else "♡"
+            binding.tvHeart.setTextColor(if (isLiked) colorLime else Color.WHITE)
+        }
+
+        binding.btnShuffle.setOnClickListener {
+            val p = PlayerManager.player
+            p.shuffleModeEnabled = !p.shuffleModeEnabled
+            binding.btnShuffle.alpha = if (p.shuffleModeEnabled) 1.0f else 0.5f
+        }
+
+        binding.btnRepeat.setOnClickListener {
+            val p = PlayerManager.player
+            p.repeatMode = if (p.repeatMode == Player.REPEAT_MODE_ONE) {
+                Player.REPEAT_MODE_OFF
+            } else {
+                Player.REPEAT_MODE_ONE
+            }
+            binding.btnRepeat.alpha = if (p.repeatMode != Player.REPEAT_MODE_OFF) 1.0f else 0.5f
+        }
 
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -55,7 +82,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         PlayerManager.isLoadingStream.observe(this) { loading ->
             binding.tvLoading.visibility =
-                if (loading) android.view.View.VISIBLE else android.view.View.GONE
+                if (loading) View.VISIBLE else View.GONE
         }
         PlayerManager.durationMs.observe(this) { dur ->
             binding.seekBar.max = dur.toInt()
