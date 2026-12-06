@@ -54,7 +54,6 @@ class MainActivity : AppCompatActivity() {
         binding.rvResults.layoutManager = LinearLayoutManager(this)
         binding.rvResults.adapter = adapter
 
-        // Search input listener
         binding.etSearch.setOnEditorActionListener { v, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 viewModel.search(v.text.toString())
@@ -62,12 +61,10 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        // Top bar buttons
         binding.btnTopSearch.setOnClickListener { selectTab(1) }
         binding.btnTopLiked.setOnClickListener { selectTab(2) }
         binding.btnSpotifyConnect.setOnClickListener { selectTab(1) }
 
-        // Category Chips on Home
         binding.chipAll.setOnClickListener {
             highlightChip(0)
             viewModel.search("Top Hits Music Audio")
@@ -85,7 +82,6 @@ class MainActivity : AppCompatActivity() {
             viewModel.search("Global Top 50 Songs Audio")
         }
 
-        // Discover weekly card play button
         val playBanner = View.OnClickListener {
             if (viewModel.currentResults.isNotEmpty()) {
                 PlayerManager.play(viewModel.currentResults, 0)
@@ -96,23 +92,26 @@ class MainActivity : AppCompatActivity() {
         binding.cardDiscover.setOnClickListener(playBanner)
         binding.btnBannerPlay.setOnClickListener(playBanner)
 
-        // Bottom Navigation 4 Tabs
         binding.navHomeCard.setOnClickListener { selectTab(0) }
         binding.navSearchCard.setOnClickListener { selectTab(1) }
         binding.navLibraryCard.setOnClickListener { selectTab(2) }
         binding.navProfileCard.setOnClickListener { selectTab(3) }
 
-        // Logout button on Profile Tab (Tanpa memanggil session.clear())
+        // Tombol Keluar: hapus semua SharedPreferences sesi dan paksa tampilkan halaman Login
         binding.btnLogout.setOnClickListener {
             PlayerManager.stop()
             runCatching { FirebaseAuth.getInstance().signOut() }
-            getSharedPreferences("music_app_session", Context.MODE_PRIVATE).edit().clear().apply()
-            getSharedPreferences("session_prefs", Context.MODE_PRIVATE).edit().clear().apply()
-            startActivity(Intent(this, LoginActivity::class.java))
+            listOf("music_app_session", "session_prefs", "session", "aether_user_prefs", "${packageName}_preferences").forEach { prefName ->
+                getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().apply()
+            }
+            val intent = Intent(this, LoginActivity::class.java).apply {
+                putExtra("force_login", true)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            }
+            startActivity(intent)
             finish()
         }
 
-        // Observe search results
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.results.collect { songs ->
@@ -132,7 +131,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Mini-player controls
         binding.miniPlayer.root.setOnClickListener {
             startActivity(Intent(this, PlayerActivity::class.java))
         }
@@ -166,11 +164,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindUserInfo() {
+        val prefs = getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
         val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
-        val name = firebaseUser?.displayName?.takeIf { it.isNotBlank() } ?: "Rakhan Alfiansyah"
-        val email = firebaseUser?.email?.takeIf { it.isNotBlank() } ?: "rakanalfiansyah2008@gmail.com"
-        val photo = firebaseUser?.photoUrl?.toString()
+        val name = prefs.getString("display_name", null)?.takeIf { it.isNotBlank() }
+            ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() }
+            ?: "Rakhan Alfiansyah"
+        val email = prefs.getString("email", null)?.takeIf { it.isNotBlank() }
+            ?: firebaseUser?.email?.takeIf { it.isNotBlank() }
+            ?: "rakanalfiansyah2008@gmail.com"
+        val photo = prefs.getString("photo_url", null)
+            ?: firebaseUser?.photoUrl?.toString()
 
         binding.tvHeaderName.text = name
         binding.tvProfileName.text = name
@@ -213,21 +217,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         when (index) {
-            0 -> { // Home
+            0 -> {
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
                 binding.homeHeaderGroup.visibility = View.VISIBLE
                 binding.searchBoxCard.visibility = View.GONE
                 binding.tvSectionTitle.text = "Top daily playlists"
             }
-            1 -> { // Search
+            1 -> {
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
                 binding.homeHeaderGroup.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.VISIBLE
                 binding.etSearch.requestFocus()
             }
-            2 -> { // Library / Queue
+            2 -> {
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
                 binding.homeHeaderGroup.visibility = View.GONE
@@ -235,7 +239,7 @@ class MainActivity : AppCompatActivity() {
                 val q = PlayerManager.queue()
                 if (q.isNotEmpty()) adapter.submit(q)
             }
-            3 -> { // Profile
+            3 -> {
                 binding.contentMain.visibility = View.GONE
                 binding.profileContainer.visibility = View.VISIBLE
             }
