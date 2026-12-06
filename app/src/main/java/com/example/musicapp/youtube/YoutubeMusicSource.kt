@@ -45,7 +45,6 @@ object YoutubeMusicSource {
     )
 
     private val CLIENTS = listOf(
-        // 1. IOS Client (dengan visitorData) - Paling andal untuk lagu Official seperti The 1975
         InnertubeClient(
             clientName = "IOS",
             clientVersion = "19.45.4",
@@ -56,7 +55,6 @@ object YoutubeMusicSource {
             deviceMake = "Apple",
             deviceModel = "iPhone16,2"
         ),
-        // 2. ANDROID_VR Client (dengan visitorData)
         InnertubeClient(
             clientName = "ANDROID_VR",
             clientVersion = "1.60.19",
@@ -68,7 +66,6 @@ object YoutubeMusicSource {
             deviceModel = "Quest 3",
             androidSdkVersion = 32
         ),
-        // 3. ANDROID_MUSIC (YouTube Music Android Client)
         InnertubeClient(
             clientName = "ANDROID_MUSIC",
             clientVersion = "7.27.52",
@@ -78,7 +75,6 @@ object YoutubeMusicSource {
             osVersion = "14",
             androidSdkVersion = 34
         ),
-        // 4. TVHTML5_SIMPLY_EMBEDDED_PLAYER (Bebas blokir bot untuk banyak video musik)
         InnertubeClient(
             clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
             clientVersion = "2.0",
@@ -93,6 +89,41 @@ object YoutubeMusicSource {
         "https://invidious.nerdvpn.de",
         "https://yewtu.be"
     )
+
+    private fun extractVideoId(watchUrl: String): String? =
+        runCatching {
+            val cleaned = watchUrl.removePrefix(PLACEHOLDER_PREFIX).trim()
+            if (cleaned.length == 11 && !cleaned.contains("/") && !cleaned.contains("?")) {
+                return@runCatching cleaned
+            }
+            val uri = Uri.parse(cleaned)
+            uri.getQueryParameter("v") ?: uri.lastPathSegment?.takeIf { it.length == 11 }
+        }.getOrNull()
+
+    private fun parseDurationMs(text: String): Int {
+        val parts = text.split(":").mapNotNull { it.trim().toIntOrNull() }
+        val seconds = when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> 0
+        }
+        return seconds * 1000
+    }
+
+    fun needsResolution(song: Song): Boolean =
+        song.audioUrl.startsWith(PLACEHOLDER_PREFIX)
+
+    suspend fun resolveSongAudioUrl(song: Song): String? {
+        if (!needsResolution(song)) return song.audioUrl
+        val watchUrl = song.audioUrl.removePrefix(PLACEHOLDER_PREFIX)
+        return resolveStreamUrl(watchUrl)
+    }
+
+    suspend fun findFirstWatchUrl(query: String): String? =
+        withContext(Dispatchers.IO) {
+            val songs = searchSongs("$query$QUERY_SUFFIX", limit = 1)
+            songs.firstOrNull()?.audioUrl?.removePrefix(PLACEHOLDER_PREFIX)
+        }
 
     suspend fun searchSongs(query: String, limit: Int = 20): List<Song> =
         withContext(Dispatchers.IO) {
@@ -113,15 +144,11 @@ object YoutubeMusicSource {
                     .filter { it.url.isNotBlank() && it.duration > 0 }
                     .take(limit)
                     .map { item ->
-                        val bestThumb = item.thumbnails
-                            .maxByOrNull { it.height * it.width }
-                            ?.url
-
+                        val bestThumb = item.thumbnails.maxByOrNull { it.height * it.width }?.url
                         Song(
                             id = "yt:${item.url}",
                             title = item.name,
-                            artist = item.uploaderName?.removeSuffix(" - Topic")?.trim()
-                                ?: "Unknown Artist",
+                            artist = item.uploaderName?.removeSuffix(" - Topic")?.trim() ?: "Unknown Artist",
                             audioUrl = "$PLACEHOLDER_PREFIX${item.url}",
                             coverUrl = bestThumb,
                             durationMs = (item.duration * 1000L).toInt(),
@@ -129,24 +156,9 @@ object YoutubeMusicSource {
                         )
                     }
             }.getOrElse { error ->
-                Log.w(TAG, "searchSongs failed for '$query': ${error.message}")
+                Log.w(TAG, "searchSongs failed: ${error.message}")
                 emptyList()
             }
-        }
-
-    fun needsResolution(song: Song): Boolean =
-        song.audioUrl.startsWith(PLACEHOLDER_PREFIX)
-
-    suspend fun resolveSongAudioUrl(song: Song): String? {
-        if (!needsResolution(song)) return song.audioUrl
-        val watchUrl = song.audioUrl.removePrefix(PLACEHOLDER_PREFIX)
-        return resolveStreamUrl(watchUrl)
-    }
-
-    suspend fun findFirstWatchUrl(query: String): String? =
-        withContext(Dispatchers.IO) {
-            val songs = searchSongs("$query$QUERY_SUFFIX", limit = 1)
-            songs.firstOrNull()?.audioUrl?.removePrefix(PLACEHOLDER_PREFIX)
         }
 
     suspend fun resolveStreamUrl(watchUrl: String): String? =
@@ -158,7 +170,7 @@ object YoutubeMusicSource {
                 return@withContext null
             }
 
-            // 1. Coba NewPipeExtractor terlebih dahulu (jika versi NewPipe mendukung)
+            // 1. Coba NewPipeExtractor
             val newPipeUrl = runCatching {
                 val fullUrl = "https://www.youtube.com/watch?v=$videoId"
                 val info = StreamInfo.getInfo(ServiceList.YouTube, fullUrl)
@@ -170,8 +182,6 @@ object YoutubeMusicSource {
                     .filter { !it.content.isNullOrBlank() }
                     .maxByOrNull { it.averageBitrate }
                     ?.content
-            }.onFailure {
-                lastErrorReason = "NP: ${it.javaClass.simpleName}"
             }.getOrNull()
 
             if (!newPipeUrl.isNullOrBlank()) {
@@ -180,15 +190,13 @@ object YoutubeMusicSource {
                 return@withContext newPipeUrl
             }
 
-            // 2. Ambil visitorData resmi dari YouTube agar Innertube tidak terkena LOGIN_REQUIRED
+            // 2. Ambil visitorData resmi dari YouTube
             val visitorData = getOrFetchVisitorData()
 
-            // 3. Coba berurutan dengan Innertube Clients + visitorData
+            // 3. Coba semua client Innertube
             for (client in CLIENTS) {
                 val streamUrl = runCatching {
                     fetchInnertubeStream(videoId, client, visitorData)
-                }.onFailure {
-                    Log.w(TAG, "Client ${client.clientName} error: ${it.message}")
                 }.getOrNull()
 
                 if (!streamUrl.isNullOrBlank()) {
@@ -197,7 +205,7 @@ object YoutubeMusicSource {
                 }
             }
 
-            // 4. Jika visitorData kedaluwarsa, refresh visitorData sekali lalu coba IOS lagi
+            // 4. Refresh visitorData sekali lagi jika kedaluwarsa
             cachedVisitorData = null
             val freshVisitor = getOrFetchVisitorData()
             if (!freshVisitor.isNullOrBlank()) {
@@ -210,7 +218,7 @@ object YoutubeMusicSource {
                 }
             }
 
-            // 5. Fallback ke Invidious API
+            // 5. Fallback Invidious
             for (baseUrl in INVIDIOUS_INSTANCES) {
                 val invUrl = fetchFromInvidious(baseUrl, videoId)
                 if (!invUrl.isNullOrBlank()) {
@@ -222,29 +230,21 @@ object YoutubeMusicSource {
             null
         }
 
-    /**
-     * Mengambil token `visitorData` resmi dari YouTube (`sw.js_data` / `visitor_id`)
-     * persis seperti yang dilakukan InnerTune & Metrolist di GitHub.
-     */
     private fun getOrFetchVisitorData(): String? {
         cachedVisitorData?.let { return it }
 
-        // Cara 1: Endpoint sw.js_data (sangat ringan & cepat)
         val fromSwJs = runCatching {
             val conn = (URL("https://www.youtube.com/sw.js_data").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
-                setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                )
+                setRequestProperty("User-Agent", "Mozilla/5.0")
             }
             if (conn.responseCode in 200..299) {
                 val raw = conn.inputStream.bufferedReader().use { it.readText() }
                 val clean = raw.removePrefix(")]}'\n").removePrefix(")]}'")
-                val arr = JSONArray(clean)
-                arr.optJSONArray(0)
+                JSONArray(clean)
+                    .optJSONArray(0)
                     ?.optJSONArray(2)
                     ?.optJSONArray(0)
                     ?.optJSONArray(0)
@@ -258,7 +258,6 @@ object YoutubeMusicSource {
             return fromSwJs
         }
 
-        // Cara 2: Regex dari halaman YouTube embed
         val fromHtml = runCatching {
             val conn = (URL("https://www.youtube.com/embed").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -299,12 +298,9 @@ object YoutubeMusicSource {
         val contextJson = JSONObject().apply {
             put("client", clientJson)
             if (client.isEmbedded) {
-                put(
-                    "thirdParty",
-                    JSONObject().apply {
-                        put("embedUrl", "https://www.youtube.com/watch?v=$videoId")
-                    }
-                )
+                put("thirdParty", JSONObject().apply {
+                    put("embedUrl", "https://www.youtube.com/watch?v=$videoId")
+                })
             }
         }
 
@@ -332,27 +328,16 @@ object YoutubeMusicSource {
         }
 
         conn.outputStream.use { it.write(payload) }
+        if (conn.responseCode !in 200..299) return null
 
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            lastErrorReason = "${client.clientName} HTTP $code"
-            return null
-        }
-
-        val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-        val root = JSONObject(responseText)
-
-        // Simpan visitorData baru jika YouTube memberikannya di responseContext
+        val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         root.optJSONObject("responseContext")?.optString("visitorData")?.takeIf { it.isNotBlank() }?.let {
             cachedVisitorData = it
         }
 
-        val playabilityObj = root.optJSONObject("playabilityStatus")
-        val status = playabilityObj?.optString("status")
+        val status = root.optJSONObject("playabilityStatus")?.optString("status")
         if (status != null && status != "OK") {
-            val reason = playabilityObj.optString("reason", status)
-            lastErrorReason = "${client.clientName}: $status ($reason)"
-            Log.w(TAG, "Client ${client.clientName} rejected: $status - $reason")
+            lastErrorReason = "${client.clientName}: $status"
             return null
         }
 
@@ -373,16 +358,12 @@ object YoutubeMusicSource {
                 val mime = fmt.optString("mimeType", "")
                 val bitrate = fmt.optInt("bitrate", 0)
                 val itag = fmt.optInt("itag", 0)
-
                 val isAudioOnly = mime.startsWith("audio/")
                 if (isAdaptive && !isAudioOnly) continue
 
                 var score = bitrate
-                if (itag == 140 || mime.contains("audio/mp4")) {
-                    score += 500_000
-                } else if (isAudioOnly) {
-                    score += 200_000
-                }
+                if (itag == 140 || mime.contains("audio/mp4")) score += 500_000
+                else if (isAudioOnly) score += 200_000
 
                 if (score > bestScore) {
                     bestScore = score
@@ -391,11 +372,8 @@ object YoutubeMusicSource {
             }
         }
 
-        scanFormats(adaptiveFormats, isAdaptive = true)
-        if (bestUrl.isNullOrBlank()) {
-            scanFormats(regularFormats, isAdaptive = false)
-        }
-
+        scanFormats(adaptiveFormats, true)
+        if (bestUrl.isNullOrBlank()) scanFormats(regularFormats, false)
         return bestUrl
     }
 
@@ -408,9 +386,8 @@ object YoutubeMusicSource {
                 setRequestProperty("User-Agent", "Mozilla/5.0")
             }
             if (conn.responseCode !in 200..299) return null
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val adaptive = json.optJSONArray("adaptiveFormats") ?: return null
+            val adaptive = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                .optJSONArray("adaptiveFormats") ?: return null
 
             var bestUrl: String? = null
             var bestScore = -1
@@ -434,20 +411,14 @@ object YoutubeMusicSource {
         val url = URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
         val payload = JSONObject().apply {
             put("query", query)
-            put(
-                "context",
-                JSONObject().apply {
-                    put(
-                        "client",
-                        JSONObject().apply {
-                            put("clientName", "WEB")
-                            put("clientVersion", "2.20241126.01.00")
-                            put("hl", "en")
-                            put("gl", "US")
-                        }
-                    )
-                }
-            )
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20241126.01.00")
+                    put("hl", "en")
+                    put("gl", "US")
+                })
+            })
         }.toString().toByteArray(Charsets.UTF_8)
 
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -456,18 +427,14 @@ object YoutubeMusicSource {
             readTimeout = 12_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            )
+            setRequestProperty("User-Agent", "Mozilla/5.0")
         }
 
         conn.outputStream.use { it.write(payload) }
         if (conn.responseCode !in 200..299) return emptyList()
 
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
         val results = mutableListOf<Song>()
-        extractVideoRenderers(JSONObject(body), results, limit)
+        extractVideoRenderers(JSONObject(conn.inputStream.bufferedReader().use { it.readText() }), results, limit)
         return results
     }
 
@@ -498,9 +465,31 @@ object YoutubeMusicSource {
         val videoId = vr.optString("videoId", "")
         if (videoId.isBlank()) return null
 
-        val title = vr.optJSONObject("title")
-            ?.optJSONArray("runs")
-            ?.optJSONObject(0)
-            ?.optString("text", "")
-            .orEmpty()
-        if (title.isBlank
+        val title = vr.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "").orEmpty()
+        if (title.isBlank()) return null
+
+        val artist = vr.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "")
+            ?.removeSuffix(" - Topic")?.trim().orEmpty().ifEmpty { "YouTube Music" }
+
+        val lengthText = vr.optJSONObject("lengthText")?.optString("simpleText", "").orEmpty()
+        if (lengthText.isBlank()) return null
+
+        val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val coverUrl = if (thumbs != null && thumbs.length() > 0) {
+            thumbs.optJSONObject(thumbs.length - 1)?.optString("url")
+        } else {
+            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        }
+
+        val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+        return Song(
+            id = "yt:$watchUrl",
+            title = title,
+            artist = artist,
+            audioUrl = "$PLACEHOLDER_PREFIX$watchUrl",
+            coverUrl = coverUrl,
+            durationMs = parseDurationMs(lengthText),
+            source = Song.Source.YOUTUBE,
+        )
+    }
+}
