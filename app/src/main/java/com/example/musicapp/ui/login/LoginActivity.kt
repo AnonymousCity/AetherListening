@@ -79,7 +79,7 @@ class LoginActivity : AppCompatActivity() {
             .build()
 
         val request = GetCredentialRequest.Builder()
-            .addCredentialProvider(googleIdOption)
+            .addCredentialOption(googleIdOption)
             .build()
 
         val credentialManager = CredentialManager.create(this)
