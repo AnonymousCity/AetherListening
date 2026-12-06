@@ -28,23 +28,34 @@ class SongAdapter(
     class VH(val binding: ItemSongBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(song: Song, onClick: (Song, Int) -> Unit) {
             binding.tvTitle.text = song.title
-            binding.tvArtist.text = song.artist
-            val sourceTag = when (song.source) {
-                Song.Source.SPOTIFY -> "Spotify"
-                Song.Source.JAMENDO -> "Indie"
-                Song.Source.YOUTUBE -> "YouTube"
-                Song.Source.UNKNOWN -> ""
+            val durText = formatDuration(song.durationMs)
+            binding.tvArtist.text = if (durText.isNotEmpty()) {
+                "By ${song.artist} · $durText"
+            } else {
+                "By ${song.artist}"
             }
-            binding.tvSource.text = sourceTag
-            binding.tvSource.visibility =
-                if (sourceTag.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
 
             Glide.with(binding.ivCover.context)
                 .load(song.coverUrl)
                 .placeholder(android.R.drawable.ic_menu_gallery)
                 .into(binding.ivCover)
 
-            binding.root.setOnClickListener { onClick(song, bindingAdapterPosition) }
+            val clickListener = { _: android.view.View ->
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    onClick(song, pos)
+                }
+            }
+            binding.root.setOnClickListener(clickListener)
+            binding.btnRowPlay.setOnClickListener(clickListener)
+        }
+
+        private fun formatDuration(durationMs: Int): String {
+            if (durationMs <= 0) return ""
+            val totalSec = durationMs / 1000
+            val m = totalSec / 60
+            val s = totalSec % 60
+            return "%d:%02d".format(m, s)
         }
     }
 
