@@ -10,27 +10,15 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import com.example.musicapp.data.Song
 import com.example.musicapp.spotify.repository.SpotifyRepository
+import com.example.musicapp.youtube.YoutubeMusicSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/**
- * Process-wide singleton that owns the [ExoPlayer] and the queue.
- *
- * The queue holds [Song]s from any source. When a Song's [Song.audioUrl]
- * starts with the "spotify:" placeholder prefix, the URL is resolved lazily
- * to a YouTube Music stream URL via [SpotifyRepository.resolveAudioUrl]
- * before playback.
- *
- * Also owns a [MediaSession] so the playback integrates with system media
- * controls, lock-screen widgets, Android Auto, and the Assistant. The
- * session is bound to [PlaybackService] (a [MediaSessionService]).
- */
 object PlayerManager {
 
     lateinit var player: ExoPlayer
@@ -74,7 +62,6 @@ object PlayerManager {
                 val idx = player.currentMediaItemIndex
                 currentSong.value = queue.getOrNull(idx)
                 durationMs.value = if (player.duration <= 0) 0L else player.duration
-                // Pre-resolve the next Spotify-placeholder item so playback does not stall.
                 currentSong.value?.let(::ensureResolved)
             }
 
@@ -90,8 +77,6 @@ object PlayerManager {
             }
         })
 
-        // Build a MediaSession tied to this player. The service exposes it to
-        // the system; activities use it via MediaController (not in this MVP).
         val sessionActivityIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val builder = MediaSession.Builder(context, player)
         if (sessionActivityIntent != null) {
@@ -136,7 +121,6 @@ object PlayerManager {
         currentSong.value = songs[index]
         ensureResolved(songs[index])
 
-        // Kick off the foreground service so playback survives backgrounding.
         val appCtx = appContext ?: return
         try {
             androidx.core.content.ContextCompat.startForegroundService(
@@ -144,8 +128,6 @@ object PlayerManager {
                 Intent(appCtx, PlaybackService::class.java),
             )
         } catch (_: Exception) {
-            // Starting the service is best-effort; playback still works
-            // while the app is foregrounded.
         }
     }
 
@@ -189,17 +171,23 @@ object PlayerManager {
     /** Snapshot of the current queue (immutable). */
     fun queue(): List<Song> = queue.toList()
 
-    // ── Spotify → YouTube lazy resolution ───────────────────────────────
+    // ── YouTube / Spotify lazy resolution ───────────────────────────────
 
     private fun ensureResolved(song: Song) {
-        if (!SpotifyRepository.needsResolution(song)) return
+        val needsYt = YoutubeMusicSource.needsResolution(song)
+        val needsSpotify = SpotifyRepository.needsResolution(song)
+        if (!needsYt && !needsSpotify) return
+
         resolveJob?.cancel()
         isLoadingStream.value = true
         resolveJob = scope.launch {
-            val resolved = SpotifyRepository.resolveAudioUrl(song)
+            val resolved = if (needsYt) {
+                YoutubeMusicSource.resolveSongAudioUrl(song)
+            } else {
+                SpotifyRepository.resolveAudioUrl(song)
+            }
             isLoadingStream.value = false
             if (resolved == null) {
-                // Could not resolve — skip to next if any.
                 if (player.hasNextMediaItem()) player.seekToNext()
                 else player.stop()
                 return@launch
@@ -208,7 +196,6 @@ object PlayerManager {
             val existing = player.getMediaItemAt(idx)
             val newItem = existing.buildUpon().setUri(resolved).build()
             player.replaceMediaItem(idx, newItem)
-            // If the player was stuck on the placeholder URI, kick it.
             if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
                 player.prepare()
                 player.play()
