@@ -183,7 +183,7 @@ object PlayerManager {
                 appContext?.let {
                     Toast.makeText(
                         it,
-                        "Gagal memuat stream lagu ini, coba lagu lain",
+                        "Gagal memuat stream (${YoutubeMusicSource.lastErrorReason})",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
