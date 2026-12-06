@@ -108,5 +108,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 
     // ── YouTube Music audio resolver (NewPipeExtractor via JitPack) ──────
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.3")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.24.5")
+
 }
