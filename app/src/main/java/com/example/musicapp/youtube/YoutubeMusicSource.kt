@@ -1,42 +1,68 @@
-/*
- * YoutubeMusicSource
- *
- * Resolves a YouTube/YouTube Music search query to a playable audio stream URL
- * using NewPipeExtractor. Designed to be called from a coroutine on Dispatchers.IO.
- *
- * This is the audio backend for Spotify tracks: Spotify gives us metadata,
- * this class turns the (artist + title) query into a streamable ExoPlayer URL.
- *
- * Personal-use only. Streaming commercial music via YouTube without a license
- * violates YouTube ToS — keep this app private.
- */
-
 package com.example.musicapp.youtube
 
 import android.util.Log
+import com.example.musicapp.data.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 object YoutubeMusicSource {
 
     private const val TAG = "YoutubeMusicSource"
-
-    // YouTube Music queries work best when we hint at "topic" or official audio
-    // channels. We add a small suffix that biases the search toward audio-only
-    // uploads ("official audio", "topic") and away from live performances /
-    // covers, so the duration matching in SpotifyMapper has cleaner candidates.
     private const val QUERY_SUFFIX = " topic"
+    private const val PLACEHOLDER_PREFIX = "yt:"
 
     /**
-     * Searches YouTube for [query] and returns the watch URL of the first
-     * result, or null if nothing was found.
-     *
-     * Does NOT fetch the stream URL yet — that is a heavier network call and
-     * is deferred until [resolveStreamUrl] is invoked at play time.
+     * Mencari daftar lagu langsung dari YouTube menggunakan NewPipeExtractor
+     * dan mengubahnya menjadi daftar [Song] dengan audioUrl placeholder "yt:<watchUrl>".
      */
+    suspend fun searchSongs(query: String, limit: Int = 20): List<Song> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val youtube = ServiceList.YouTube
+                val search = youtube.getSearchExtractor(query.trim())
+                search.fetchPage()
+
+                search.initialPage.items
+                    .filterIsInstance<StreamInfoItem>()
+                    .filter { it.url.isNotBlank() && it.duration > 0 }
+                    .take(limit)
+                    .map { item ->
+                        val bestThumb = item.thumbnails
+                            .maxByOrNull { it.height * it.width }
+                            ?.url
+
+                        Song(
+                            id = "yt:${item.url}",
+                            title = item.name,
+                            artist = item.uploaderName?.removeSuffix(" - Topic")?.trim()
+                                ?: "Unknown Artist",
+                            audioUrl = "$PLACEHOLDER_PREFIX${item.url}",
+                            coverUrl = bestThumb,
+                            durationMs = (item.duration * 1000L).toInt(),
+                            source = Song.Source.YOUTUBE,
+                        )
+                    }
+            }.getOrElse { error ->
+                Log.w(TAG, "searchSongs failed for '$query': ${error.message}")
+                emptyList()
+            }
+        }
+
+    /** Mengecek apakah Song membutuhkan resolusi URL stream YouTube sebelum diputar. */
+    fun needsResolution(song: Song): Boolean =
+        song.audioUrl.startsWith(PLACEHOLDER_PREFIX)
+
+    /** Mengubah audioUrl placeholder "yt:<watchUrl>" menjadi direct audio stream URL. */
+    suspend fun resolveSongAudioUrl(song: Song): String? {
+        if (!needsResolution(song)) return song.audioUrl
+        val watchUrl = song.audioUrl.removePrefix(PLACEHOLDER_PREFIX)
+        return resolveStreamUrl(watchUrl)
+    }
+
     suspend fun findFirstWatchUrl(query: String): String? =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -52,24 +78,16 @@ object YoutubeMusicSource {
             }
         }
 
-    /**
-     * Resolves a YouTube watch URL to a direct audio stream URL that ExoPlayer
-     * can play. Picks the highest-bitrate audio-only format when available;
-     * falls back to muxed (audio+video) format otherwise.
-     *
-     * Returns null on failure (video unavailable, region-blocked, etc.).
-     */
     suspend fun resolveStreamUrl(watchUrl: String): String? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val info = StreamInfo.getInfo(NewPipe.getService(0), watchUrl)
-                // Prefer audio-only streams (smaller, higher quality audio).
                 val audioOnly =
                     info.audioStreams
                         .sortedByDescending { it.bitrate }
                         .firstOrNull()
                 if (audioOnly != null) return@runCatching audioOnly.content
-                // Fallback: muxed stream (has video, but ExoPlayer can play audio-only).
+
                 info.videoOnlyStreams
                     .sortedByDescending { it.bitrate }
                     .firstOrNull()
