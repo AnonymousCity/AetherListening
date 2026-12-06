@@ -18,9 +18,14 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
 
       - name: Siapkan keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/musicapp.jks"
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/musicapp.jks"
+          fi
 
       - name: Build debug APK
         env:
@@ -30,8 +35,8 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
-          chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
+          if [ -d "MusicApp" ]; then cd MusicApp; fi
+          gradle assembleDebug --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Ringkasan error
         if: failure()
@@ -40,11 +45,11 @@ jobs:
             echo "## ❌ Build gagal"
             echo "### Penyebab utama"
             echo '```'
-            grep -A4 "What went wrong" build.log | head -20 || true
+            grep -A4 "What went wrong" "$GITHUB_WORKSPACE/build.log" | head -20 || true
             echo '```'
             echo "### Error kompilasi"
             echo '```'
-            grep -E "^e: |error:" build.log | head -20 || true
+            grep -E "^e: |error:" "$GITHUB_WORKSPACE/build.log" | head -20 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -57,7 +62,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: "**/app/build/outputs/apk/debug/*.apk"
 
       - name: Upload log build
         if: failure()
