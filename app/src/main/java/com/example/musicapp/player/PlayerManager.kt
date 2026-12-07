@@ -1,10 +1,8 @@
 package com.example.musicapp.player
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.MutableLiveData
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -151,11 +149,6 @@ object PlayerManager {
         player.setMediaSource(source)
         player.prepare()
         player.play()
-
-        // Jalankan service agar audio tetap berputar di latar belakang & muncul di notifikasi
-        runCatching {
-            ContextCompat.startForegroundService(ctx, Intent(ctx, PlaybackService::class.java))
-        }
     }
 
     fun play(songs: List<Song>, index: Int = 0) {
@@ -213,37 +206,54 @@ object PlayerManager {
             val lines = withContext(Dispatchers.IO) { fetchLrclib(song.title, song.artist) }
             currentLyrics.value = if (lines.isNotEmpty()) lines else listOf(
                 0L to song.title,
-                2000L to "Oleh ${song.artist}",
-                4000L to "Lirik sinkron belum tersedia untuk lagu ini."
+                3000L to "Oleh ${song.artist}",
+                6000L to "Lirik sinkron belum tersedia untuk lagu ini."
             )
         }
     }
 
     private fun fetchLrclib(title: String, artist: String): List<Pair<Long, String>> = runCatching {
-        val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?\\]|Official|Video|Lyrics|Audio", RegexOption.IGNORE_CASE), "").trim()
-        val q = URLEncoder.encode("$cleanTitle $artist", "UTF-8")
+        val cleanTitle = title
+            .replace(Regex("\\(.*?\\)|\\[.*?\\]|Official|Music|Video|Lyrics|Audio|MV|HD|4K", RegexOption.IGNORE_CASE), "")
+            .replace("-", " ")
+            .trim()
+        val q = URLEncoder.encode(cleanTitle, "UTF-8")
         val req = Request.Builder().url("https://lrclib.net/api/search?q=$q").header("User-Agent", "AetherListening/1.0").build()
         http.newCall(req).execute().use { resp ->
             val arr = JSONArray(resp.body?.string().orEmpty())
             if (arr.length() == 0) return emptyList()
-            val item = arr.getJSONObject(0)
-            val synced = item.optString("syncedLyrics", "")
-            if (synced.isNotBlank()) {
-                val regex = Regex("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\](.*)")
-                return synced.lines().mapNotNull { line ->
-                    val m = regex.find(line) ?: return@mapNotNull null
-                    val min = m.groupValues[1].toLongOrNull() ?: 0L
-                    val sec = (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 1000
-                    val text = m.groupValues[3].trim()
-                    if (text.isBlank()) null else (min * 60_000L + sec.toLong()) to text
+
+            // Pilih hasil yang memiliki syncedLyrics terlebih dahulu
+            var chosen = arr.getJSONObject(0)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                if (obj.optString("syncedLyrics").isNotBlank()) {
+                    chosen = obj
+                    break
                 }
             }
-            val plain = item.optString("plainLyrics", "")
-            plain.lines().filter { it.isNotBlank() }.mapIndexed { idx, s -> (idx * 4000L) to s }
+
+            val synced = chosen.optString("syncedLyrics", "")
+            if (synced.isNotBlank()) {
+                val regex = Regex("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\](.*)")
+                val parsed = mutableListOf<Pair<Long, String>>()
+                parsed.add(0L to "♪ Intro Instrumental...")
+                for (line in synced.lines()) {
+                    val m = regex.find(line) ?: continue
+                    val min = m.groupValues[1].toLongOrNull() ?: 0L
+                    val sec = (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 1000.0
+                    val text = m.groupValues[3].trim()
+                    if (text.isNotBlank()) {
+                        parsed.add((min * 60_000L + sec.toLong()) to text)
+                    }
+                }
+                if (parsed.size > 1) return parsed
+            }
+            val plain = chosen.optString("plainLyrics", "")
+            plain.lines().filter { it.isNotBlank() }.mapIndexed { idx, s -> (idx * 3500L) to s }
         }
     }.getOrDefault(emptyList())
 
-    // ── Fitur Simpan Lagu Disukai & Playlist ("Best Song") ──
     fun toggleLike(song: Song): Boolean {
         val list = getSavedSongs("liked_songs").toMutableList()
         val exists = list.any { it.id == song.id }
@@ -289,7 +299,7 @@ object PlayerManager {
     fun toggle() { if (player.isPlaying) player.pause() else if (player.mediaItemCount == 0) playAtIndex(currentIndex) else player.play() }
     fun next() { if (queue.isNotEmpty()) playAtIndex(if (currentIndex + 1 < queue.size) currentIndex + 1 else 0) }
     fun previous() { if (queue.isNotEmpty()) playAtIndex(if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex) }
-    fun seekTo(pos: Long) { runCatching { player.seekTo(pos) } }
+    fun seekTo(pos: Long) { runCatching { player.seekTo(pos); positionMs.value = pos } }
     fun stop() { resolveJob?.cancel(); runCatching { player.stop(); player.clearMediaItems() }; queue.clear(); currentSong.value = null }
     fun queue(): List<Song> = queue.toList()
 
@@ -298,7 +308,7 @@ object PlayerManager {
         positionTicker = scope.launch {
             while (true) {
                 positionMs.value = player.currentPosition.coerceAtLeast(0L)
-                kotlinx.coroutines.delay(400)
+                kotlinx.coroutines.delay(300)
             }
         }
     }
