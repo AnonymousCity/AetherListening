@@ -1,7 +1,6 @@
 package com.example.musicapp.youtube
 
 import android.net.Uri
-import android.util.Log
 import com.example.musicapp.data.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,11 +13,11 @@ import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 object YoutubeMusicSource {
 
-    private const val TAG = "YoutubeMusicSource"
     private const val PREFIX = "yt:"
 
     private val http = OkHttpClient.Builder()
@@ -29,50 +28,14 @@ object YoutubeMusicSource {
         .build()
 
     private data class YTClient(
-        val name: String,
-        val version: String,
-        val id: String,
-        val ua: String,
-        val osName: String,
-        val osVer: String,
-        val make: String,
-        val model: String,
-        val sdk: Int? = null
+        val name: String, val version: String, val id: String, val ua: String,
+        val osName: String, val osVer: String, val make: String, val model: String, val sdk: Int? = null
     )
 
-    // Konfigurasi STREAM_FALLBACK_CLIENTS dari YTPlayerUtils.kt (ArchiveTune / BitChord)
     private val ARCHIVETUNE_CLIENTS = listOf(
-        YTClient(
-            name = "VISIONOS",
-            version = "0.1",
-            id = "101",
-            ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-            osName = "visionOS",
-            osVer = "1.3.21O771",
-            make = "Apple",
-            model = "RealityDevice14,1"
-        ),
-        YTClient(
-            name = "ANDROID_VR",
-            version = "1.61.48",
-            id = "28",
-            ua = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3) gzip",
-            osName = "Android",
-            osVer = "12",
-            make = "Oculus",
-            model = "Quest 3",
-            sdk = 32
-        ),
-        YTClient(
-            name = "IOS",
-            version = "20.03.02",
-            id = "5",
-            ua = "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)",
-            osName = "iPhone",
-            osVer = "18.2.1.22C161",
-            make = "Apple",
-            model = "iPhone16,2"
-        )
+        YTClient("VISIONOS", "0.1", "101", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "visionOS", "1.3.21O771", "Apple", "RealityDevice14,1"),
+        YTClient("ANDROID_VR", "1.61.48", "28", "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3) gzip", "Android", "12", "Oculus", "Quest 3", 32),
+        YTClient("IOS", "20.03.02", "5", "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)", "iPhone", "18.2.1.22C161", "Apple", "iPhone16,2")
     )
 
     @Volatile
@@ -83,6 +46,35 @@ object YoutubeMusicSource {
         private set
 
     fun needsResolution(song: Song): Boolean = song.audioUrl.startsWith(PREFIX)
+
+    /**
+     * Mengambil saran kata kunci pencarian secara real-time saat pengguna mengetik.
+     */
+    suspend fun fetchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        runCatching {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val url = "https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&q=$encoded"
+            val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val start = raw.indexOf('(')
+                val end = raw.lastIndexOf(')')
+                val jsonText = if (start >= 0 && end > start) raw.substring(start + 1, end) else raw
+                val arr = JSONArray(jsonText).optJSONArray(1) ?: return@use emptyList()
+                val out = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val text = arr.optJSONArray(i)?.optString(0).orEmpty()
+                    if (text.isNotBlank()) out.add(text)
+                }
+                out.take(6)
+            }
+        }.getOrElse {
+            runCatching {
+                ServiceList.YouTube.suggestionExtractor.suggestionList(query.trim()).take(6)
+            }.getOrDefault(emptyList())
+        }
+    }
 
     suspend fun findFirstWatchUrl(query: String): String? = withContext(Dispatchers.IO) {
         searchSongs("$query topic", 1).firstOrNull()?.audioUrl?.removePrefix(PREFIX)
@@ -101,7 +93,7 @@ object YoutubeMusicSource {
                     Song(
                         id = "$PREFIX${item.url}",
                         title = item.name,
-                        artist = item.uploaderName?.removeSuffix(" - Topic")?.trim() ?: "YouTube Music",
+                        artist = item.uploaderName?.removeSuffix(" - Topic")?.trim() ?: "Unknown Artist",
                         audioUrl = "$PREFIX${item.url}",
                         coverUrl = thumb,
                         durationMs = (item.duration * 1000L).toInt(),
@@ -114,18 +106,13 @@ object YoutubeMusicSource {
     suspend fun resolveSongAudioUrl(song: Song): String? = withContext(Dispatchers.IO) {
         if (!needsResolution(song)) return@withContext song.audioUrl
         val watchUrl = song.audioUrl.removePrefix(PREFIX)
-
-        resolveStreamUrl(watchUrl)?.let { return@withContext it }
-
-        // Cadangan otomatis ke SoundCloud jika video spesifik dikunci regional
-        resolveViaSoundCloud("${song.title} ${song.artist}")
+        resolveStreamUrl(watchUrl) ?: resolveViaSoundCloud("${song.title} ${song.artist}")
     }
 
     suspend fun resolveStreamUrl(watchUrl: String): String? = withContext(Dispatchers.IO) {
         val videoId = extractId(watchUrl) ?: return@withContext null
         val vData = visitorData ?: fetchVisitorData().also { visitorData = it }
 
-        // 1. Jalankan YTPlayerUtils loop seperti ArchiveTune & BitChord (VISIONOS -> ANDROID_VR -> IOS)
         for (client in ARCHIVETUNE_CLIENTS) {
             val url = fetchPlayerStream(videoId, client, vData)
             if (!url.isNullOrBlank()) {
@@ -134,7 +121,6 @@ object YoutubeMusicSource {
             }
         }
 
-        // 2. Fallback ke NewPipeExtractor v0.24.6
         runCatching {
             val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
             info.audioStreams
@@ -169,21 +155,15 @@ object YoutubeMusicSource {
 
     private fun fetchPlayerStream(videoId: String, c: YTClient, vData: String?): String? = runCatching {
         val clientJson = JSONObject().apply {
-            put("clientName", c.name)
-            put("clientVersion", c.version)
-            put("osName", c.osName)
-            put("osVersion", c.osVer)
-            put("deviceMake", c.make)
-            put("deviceModel", c.model)
-            put("hl", "en")
-            put("gl", "US")
+            put("clientName", c.name); put("clientVersion", c.version)
+            put("osName", c.osName); put("osVersion", c.osVer)
+            put("deviceMake", c.make); put("deviceModel", c.model)
+            put("hl", "en"); put("gl", "US")
             if (c.sdk != null) put("androidSdkVersion", c.sdk)
             if (!vData.isNullOrBlank()) put("visitorData", vData)
         }
         val body = JSONObject().apply {
-            put("videoId", videoId)
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
+            put("videoId", videoId); put("contentCheckOk", true); put("racyCheckOk", true)
             put("context", JSONObject().put("client", clientJson))
         }.toString().toRequestBody("application/json".toMediaType())
 
@@ -213,10 +193,7 @@ object YoutubeMusicSource {
                     val mime = f.optString("mimeType")
                     if (u.isNotBlank() && mime.startsWith("audio/")) {
                         val score = f.optInt("bitrate", 0) + if (mime.contains("mp4")) 500_000 else 0
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestUrl = u
-                        }
+                        if (score > bestScore) { bestScore = score; bestUrl = u }
                     }
                 }
             }
