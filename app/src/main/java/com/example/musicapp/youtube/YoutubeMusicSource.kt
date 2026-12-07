@@ -476,7 +476,7 @@ object YoutubeMusicSource {
 
         val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val coverUrl = if (thumbs != null && thumbs.length() > 0) {
-            thumbs.optJSONObject(thumbs.length - 1)?.optString("url")
+            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")
         } else {
             "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         }
