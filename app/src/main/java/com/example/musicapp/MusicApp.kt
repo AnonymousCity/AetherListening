@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.spotify.Spotify
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
@@ -12,8 +14,7 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 
 class MusicApp : Application() {
     override fun onCreate() {
@@ -39,52 +40,62 @@ class MusicApp : Application() {
 
     private fun initNewPipe() {
         runCatching {
+            val okHttp = OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+
             NewPipe.init(
                 object : Downloader() {
                     override fun execute(request: Request): Response {
+                        val httpMethod = request.httpMethod()
                         val url = request.url()
-                        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                            requestMethod = request.httpMethod()
-                            instanceFollowRedirects = true
-                            connectTimeout = 20_000
-                            readTimeout = 20_000
-                            setRequestProperty(
+                        val headers = request.headers()
+                        val dataToSend = request.dataToSend()
+
+                        val requestBody = when {
+                            dataToSend != null -> dataToSend.toRequestBody(null)
+                            httpMethod == "POST" || httpMethod == "PUT" -> ByteArray(0).toRequestBody(null)
+                            else -> null
+                        }
+
+                        val builder = okhttp3.Request.Builder()
+                            .url(url)
+                            .method(httpMethod, requestBody)
+                            .header(
                                 "User-Agent",
                                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
                             )
-                            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                            .header(
+                                "Cookie",
+                                "CONSENT=YES+cb; SOCS=CAISEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg"
+                            )
 
-                            for ((k, vList) in request.headers()) {
-                                if (vList.isNotEmpty()) {
-                                    setRequestProperty(k, vList.joinToString(", "))
+                        for ((headerName, headerValueList) in headers) {
+                            if (headerValueList.isNotEmpty()) {
+                                builder.removeHeader(headerName)
+                                for (headerValue in headerValueList) {
+                                    builder.addHeader(headerName, headerValue)
                                 }
                             }
+                        }
 
-                            val data = request.dataToSend()
-                            if (data != null && data.isNotEmpty()) {
-                                doOutput = true
-                                setRequestProperty("Content-Length", data.size.toString())
-                                outputStream.use { it.write(data) }
+                        okHttp.newCall(builder.build()).execute().use { response ->
+                            if (response.code == 429) {
+                                throw ReCaptchaException("reCAPTCHA Challenge requested", url)
                             }
+                            val bodyString = response.body?.string().orEmpty()
+                            val latestUrl = response.request.url.toString()
+                            return Response(
+                                response.code,
+                                response.message,
+                                response.headers.toMultimap(),
+                                bodyString,
+                                latestUrl
+                            )
                         }
-
-                        val code = conn.responseCode
-                        if (code == 429) {
-                            conn.disconnect()
-                            throw ReCaptchaException("reCAPTCHA Challenge requested", url)
-                        }
-
-                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                        val headers = conn.headerFields.filterKeys { it != null }
-
-                        return Response(
-                            code,
-                            conn.responseMessage.orEmpty(),
-                            headers,
-                            body,
-                            conn.url.toString()
-                        )
                     }
                 },
                 Localization("en", "US"),
