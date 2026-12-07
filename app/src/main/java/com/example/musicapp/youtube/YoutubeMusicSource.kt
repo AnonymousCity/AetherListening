@@ -20,18 +20,24 @@ object YoutubeMusicSource {
     private const val TAG = "YoutubeMusicSource"
     private const val PREFIX = "yt:"
 
+    private const val UA_VR =
+        "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    private const val UA_IOS =
+        "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)"
+    private const val UA_ANDROID =
+        "com.google.android.youtube/19.47.53 (Linux; U; Android 14; en_US) gzip"
+    private const val UA_WEB =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     @Volatile
-    var lastResolvedUserAgent: String =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
-        private set
-
-    @Volatile
-    var lastErrorReason: String = ""
+    var lastResolvedUserAgent: String = UA_VR
         private set
 
     fun needsResolution(song: Song): Boolean = song.audioUrl.startsWith(PREFIX)
@@ -70,11 +76,9 @@ object YoutubeMusicSource {
         if (!needsResolution(song)) return@withContext song.audioUrl
         val watchUrl = song.audioUrl.removePrefix(PREFIX)
 
-        // 1. Coba video utama yang diklik
         resolveStreamUrl(watchUrl)?.let { return@withContext it }
 
-        // 2. Jika video Official MV diblokir label, otomatis cari versi Audio / Lyrics
-        val altSongs = searchSongs("${song.title} ${song.artist} lyrics audio", 4)
+        val altSongs = searchSongs("${song.title} ${song.artist} audio", 3)
         for (alt in altSongs) {
             val altUrl = alt.audioUrl.removePrefix(PREFIX)
             if (altUrl != watchUrl) {
@@ -86,36 +90,55 @@ object YoutubeMusicSource {
 
     suspend fun resolveStreamUrl(watchUrl: String): String? = withContext(Dispatchers.IO) {
         val videoId = extractId(watchUrl) ?: return@withContext null
-        val fullUrl = "https://www.youtube.com/watch?v=$videoId"
 
-        // 1. Ekstrak melalui NewPipeExtractor v0.24.6 (paling akurat)
-        val npUrl = runCatching {
-            val info = StreamInfo.getInfo(ServiceList.YouTube, fullUrl)
-            val m4a = info.audioStreams
-                .filter { !it.content.isNullOrBlank() && it.format?.suffix.equals("m4a", true) }
-                .maxByOrNull { it.averageBitrate }?.content
-            m4a ?: info.audioStreams.filter { !it.content.isNullOrBlank() }
-                .maxByOrNull { it.averageBitrate }?.content
-                ?: info.hlsUrl?.takeIf { it.isNotBlank() }
-        }.onFailure {
-            lastErrorReason = "NP:${it.javaClass.simpleName}"
+        // 1. Utamakan ANDROID_VR & IOS karena bebas blokir poToken (HTTP 403) di googlevideo.com
+        fetchInnertube(videoId, "ANDROID_VR", "1.62.27", "28", UA_VR)?.let { return@withContext it }
+        fetchInnertube(videoId, "IOS", "20.03.02", "5", UA_IOS)?.let { return@withContext it }
+
+        // 2. Fallback ke NewPipeExtractor v0.24.6 dengan auto-detect User-Agent dari parameter `c=`
+        runCatching {
+            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            val candidates = info.audioStreams
+                .filter { !it.content.isNullOrBlank() }
+                .sortedByDescending {
+                    it.averageBitrate + if (it.format?.suffix.equals("m4a", true)) 500_000 else 0
+                }
+
+            for (stream in candidates) {
+                val url = stream.content
+                val ua = detectUserAgentForUrl(url)
+                if (isStreamReachable(url, ua)) {
+                    lastResolvedUserAgent = ua
+                    return@withContext url
+                }
+            }
+            info.hlsUrl?.takeIf { it.isNotBlank() }?.also {
+                lastResolvedUserAgent = UA_IOS
+            }
         }.getOrNull()
-
-        if (!npUrl.isNullOrBlank()) {
-            lastResolvedUserAgent =
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
-            return@withContext npUrl
-        }
-
-        // 2. Fallback ke Innertube ANDROID_VR & IOS
-        fetchInnertube(videoId, "ANDROID_VR", "1.62.27", "28",
-            "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L) gzip"
-        )?.let { return@withContext it }
-
-        fetchInnertube(videoId, "IOS", "20.03.02", "5",
-            "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)"
-        )
     }
+
+    fun detectUserAgentForUrl(streamUrl: String): String {
+        val clientParam = runCatching { Uri.parse(streamUrl).getQueryParameter("c") }.getOrNull().orEmpty()
+        return when {
+            clientParam.contains("IOS", ignoreCase = true) -> UA_IOS
+            clientParam.contains("VR", ignoreCase = true) -> UA_VR
+            clientParam.contains("ANDROID", ignoreCase = true) -> UA_ANDROID
+            else -> UA_WEB
+        }
+    }
+
+    private fun isStreamReachable(url: String, ua: String): Boolean = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", ua)
+            .header("Range", "bytes=0-1024")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            resp.code in 200..299
+        }
+    }.getOrDefault(false)
 
     private fun fetchInnertube(id: String, name: String, ver: String, cId: String, ua: String): String? =
         runCatching {
@@ -141,8 +164,7 @@ object YoutubeMusicSource {
 
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val json = JSONObject(resp.body?.string().orEmpty())
-                val sd = json.optJSONObject("streamingData") ?: return null
+                val sd = JSONObject(resp.body?.string().orEmpty()).optJSONObject("streamingData") ?: return null
                 val arr = sd.optJSONArray("adaptiveFormats")
                 var bestUrl: String? = null
                 var bestRate = -1
@@ -158,9 +180,12 @@ object YoutubeMusicSource {
                         }
                     }
                 }
-                val finalUrl = bestUrl ?: sd.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
-                if (!finalUrl.isNullOrBlank()) lastResolvedUserAgent = ua
-                finalUrl
+                val candidate = bestUrl ?: sd.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
+                if (!candidate.isNullOrBlank() && (candidate.endsWith(".m3u8") || isStreamReachable(candidate, ua))) {
+                    lastResolvedUserAgent = ua
+                    return candidate
+                }
+                null
             }
         }.getOrNull()
 
