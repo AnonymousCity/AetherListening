@@ -27,7 +27,6 @@ object PlayerManager {
     lateinit var player: ExoPlayer
         private set
 
-    private lateinit var httpDataSourceFactory: DefaultHttpDataSource.Factory
     private var mediaSession: MediaSession? = null
     private var appContext: Context? = null
 
@@ -54,14 +53,7 @@ object PlayerManager {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-
         player = ExoPlayer.Builder(context.applicationContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -88,7 +80,7 @@ object PlayerManager {
                 appContext?.let {
                     Toast.makeText(
                         it,
-                        "Gagal memutar (${error.errorCodeName}), mencoba lagu berikutnya...",
+                        "Gagal memutar (${error.errorCodeName})",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -115,7 +107,18 @@ object PlayerManager {
 
     fun mediaSession(): MediaSession? = mediaSession
 
-    private fun buildMediaItem(song: Song, streamUrl: String): MediaItem {
+    private fun startPlaybackWithUrl(song: Song, streamUrl: String) {
+        val ctx = appContext ?: return
+        val ua = YoutubeMusicSource.lastResolvedUserAgent.ifBlank {
+            YoutubeMusicSource.detectUserAgentForUrl(streamUrl)
+        }
+
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(ua)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
+
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
@@ -125,11 +128,20 @@ object PlayerManager {
                 }
             }
             .build()
-        return MediaItem.Builder()
+
+        val mediaItem = MediaItem.Builder()
             .setMediaId(song.id)
             .setUri(streamUrl)
             .setMediaMetadata(metadata)
             .build()
+
+        val mediaSource = DefaultMediaSourceFactory(ctx)
+            .setDataSourceFactory(dataSourceFactory)
+            .createMediaSource(mediaItem)
+
+        player.setMediaSource(mediaSource)
+        player.prepare()
+        player.play()
     }
 
     fun play(songs: List<Song>, index: Int = 0) {
@@ -159,12 +171,7 @@ object PlayerManager {
 
         if (!needsYt && !needsSpotify) {
             isLoadingStream.value = false
-            httpDataSourceFactory.setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
-            runCatching {
-                player.setMediaItem(buildMediaItem(song, song.audioUrl))
-                player.prepare()
-                player.play()
-            }
+            runCatching { startPlaybackWithUrl(song, song.audioUrl) }
             return
         }
 
@@ -183,15 +190,12 @@ object PlayerManager {
                 appContext?.let {
                     Toast.makeText(
                         it,
-                        "Gagal memuat stream (${YoutubeMusicSource.lastErrorReason})",
+                        "Gagal memuat stream lagu ini, coba lagu lain",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
                 return@launch
             }
-
-            // Samakan User-Agent ExoPlayer dengan client Innertube yang berhasil mendapatkan URL
-            httpDataSourceFactory.setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
 
             val updatedSong = song.copy(audioUrl = resolved)
             if (index in queue.indices) {
@@ -200,9 +204,7 @@ object PlayerManager {
             currentSong.value = updatedSong
 
             runCatching {
-                player.setMediaItem(buildMediaItem(updatedSong, resolved))
-                player.prepare()
-                player.play()
+                startPlaybackWithUrl(updatedSong, resolved)
             }.onFailure {
                 isLoadingStream.value = false
             }
