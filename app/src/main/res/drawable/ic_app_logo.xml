@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Latar belakang abu-abu sesuai gambar -->
+    <path
+        android:fillColor="#7A7A7A"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- Bando Headphone Hitam -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M33,60 C31,41 40,28 54,28 C68,28 77,41 75,60"
+        android:strokeWidth="5.2"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round" />
+
+    <!-- Bantalan Telinga Kiri (Miring ke dalam sesuai gambar) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M31.5,53 C28,54.5 27.5,62 31,69.5 C34.5,77 40,80.5 43.5,79 C47,77.5 47,70 43.5,62.5 C40,55 35,51.5 31.5,53 Z" />
+
+    <!-- Bantalan Telinga Kanan (Miring ke dalam sesuai gambar) -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M76.5,53 C80,54.5 80.5,62 77,69.5 C73.5,77 68,80.5 64.5,79 C61,77.5 61,70 64.5,62.5 C68,55 73,51.5 76.5,53 Z" />
+
+    <!-- Not Musik Putih 1 (Kiri) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46.5,51.5 a3.2,2.6 0 1,0 6.4,0 a3.2,2.6 0 1,0 -6.4,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,51 L43.5,41 L51,41.5 L53,45.5 L51.2,46.2 L49.8,43.5 L46.5,43.2 L50,51 Z" />
+
+    <!-- Not Musik Putih 2 (Tengah Atas Kecil) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52,43.5 a2.3,1.9 0 1,0 4.6,0 a2.3,1.9 0 1,0 -4.6,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M55,43.5 L55,35.5 L59.5,39 L58.3,40.3 L56.5,38.5 L56.5,43.5 Z" />
+
+    <!-- Not Musik Putih 3 (Kanan Bawah - Double Beam Note) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,56 a3.2,2.4 0 1,0 6.4,0 a3.2,2.4 0 1,0 -6.4,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M57.5,56.5 a3.2,2.4 0 1,0 6.4,0 a3.2,2.4 0 1,0 -6.4,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53.5,56 L55.5,45.5 L65.5,46 L63.5,56.5 L61.7,56.2 L63.2,48.2 L57,47.9 L55.3,56 Z" />
+
+</vector>
