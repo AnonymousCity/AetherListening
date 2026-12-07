@@ -1,8 +1,10 @@
 package com.example.musicapp.player
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.MutableLiveData
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -24,6 +26,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
 
 object PlayerManager {
 
@@ -32,6 +40,7 @@ object PlayerManager {
 
     private var mediaSession: MediaSession? = null
     private var appContext: Context? = null
+    private val http = OkHttpClient()
 
     private var queue: MutableList<Song> = mutableListOf()
     private var currentIndex: Int = 0
@@ -40,12 +49,13 @@ object PlayerManager {
     val currentSong = MutableLiveData<Song?>(null)
     val isPlaying = MutableLiveData(false)
     val isLoadingStream = MutableLiveData(false)
-
     val positionMs = MutableLiveData(0L)
     val durationMs = MutableLiveData(0L)
+    val currentLyrics = MutableLiveData<List<Pair<Long, String>>>(emptyList())
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var resolveJob: Job? = null
+    private var lyricsJob: Job? = null
     private var positionTicker: Job? = null
 
     fun init(context: Context) {
@@ -72,8 +82,7 @@ object PlayerManager {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     isLoadingStream.value = false
-                    val dur = player.duration
-                    if (dur > 0) durationMs.value = dur
+                    if (player.duration > 0) durationMs.value = player.duration
                 } else if (state == Player.STATE_ENDED) {
                     next()
                 }
@@ -81,7 +90,6 @@ object PlayerManager {
 
             override fun onPlayerError(error: PlaybackException) {
                 val song = currentSong.value
-                // Jika stream YouTube terkena HTTP 403 di ExoPlayer, otomatis alihkan ke stream SoundCloud
                 if (song != null && !triedSoundCloudFallback) {
                     triedSoundCloudFallback = true
                     isLoadingStream.value = true
@@ -89,34 +97,21 @@ object PlayerManager {
                     resolveJob = scope.launch {
                         val scUrl = YoutubeMusicSource.resolveViaSoundCloud("${song.title} ${song.artist}")
                         isLoadingStream.value = false
-                        if (!scUrl.isNullOrBlank()) {
-                            startPlaybackWithUrl(song, scUrl)
-                        } else {
-                            appContext?.let {
-                                Toast.makeText(it, "Gagal memutar (${error.errorCodeName})", Toast.LENGTH_SHORT).show()
-                            }
-                        }
+                        if (!scUrl.isNullOrBlank()) startPlaybackWithUrl(song, scUrl)
                     }
                     return
                 }
-
                 isLoadingStream.value = false
-                appContext?.let {
-                    Toast.makeText(it, "Gagal memutar (${error.errorCodeName})", Toast.LENGTH_SHORT).show()
-                }
             }
         })
 
         runCatching {
-            val sessionActivityIntent =
-                context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val sessionIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             val builder = MediaSession.Builder(context.applicationContext, player)
-            if (sessionActivityIntent != null) {
+            if (sessionIntent != null) {
                 builder.setSessionActivity(
                     android.app.PendingIntent.getActivity(
-                        context.applicationContext,
-                        0,
-                        sessionActivityIntent,
+                        context.applicationContext, 0, sessionIntent,
                         android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
                     )
                 )
@@ -130,70 +125,43 @@ object PlayerManager {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun startPlaybackWithUrl(song: Song, streamUrl: String) {
         val ctx = appContext ?: return
-        val ua = YoutubeMusicSource.lastResolvedUserAgent
-
-        val baseHttpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(ua)
+        val baseHttp = DefaultHttpDataSource.Factory()
+            .setUserAgent(YoutubeMusicSource.lastResolvedUserAgent)
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
 
-        // Teknik InnerTune / Metrolist GitHub: Potong request googlevideo.com menjadi chunk 512KB
-        // agar server YouTube tidak membalas HTTP 403 Forbidden (ERROR_CODE_IO_BAD_HTTP_STATUS)
-        val chunkedFactory = ResolvingDataSource.Factory(baseHttpFactory) { dataSpec: DataSpec ->
-            val uri = dataSpec.uri
-            val host = uri.host.orEmpty()
-            if (host.contains("googlevideo.com") && !uri.path.orEmpty().endsWith(".m3u8")) {
-                val start = dataSpec.position
-                val length = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                    dataSpec.length.coerceAtMost(512 * 1024L)
-                } else {
-                    512 * 1024L
-                }
-                val end = start + length - 1
-                val rangedUri = uri.buildUpon()
-                    .appendQueryParameter("range", "$start-$end")
-                    .build()
-                dataSpec.buildUpon()
-                    .setUri(rangedUri)
-                    .setPosition(0)
-                    .setLength(C.LENGTH_UNSET.toLong())
-                    .build()
-            } else {
-                dataSpec
-            }
+        val chunkedFactory = ResolvingDataSource.Factory(baseHttp) { spec: DataSpec ->
+            val uri = spec.uri
+            if (uri.host.orEmpty().contains("googlevideo.com") && !uri.path.orEmpty().endsWith(".m3u8")) {
+                val start = spec.position
+                val len = if (spec.length != C.LENGTH_UNSET.toLong()) spec.length.coerceAtMost(512 * 1024L) else 512 * 1024L
+                val ranged = uri.buildUpon().appendQueryParameter("range", "$start-${start + len - 1}").build()
+                spec.buildUpon().setUri(ranged).setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
+            } else spec
         }
 
-        val metadata = MediaMetadata.Builder()
+        val meta = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
-            .apply {
-                song.coverUrl?.let {
-                    runCatching { setArtworkUri(Uri.parse(it)) }
-                }
-            }
+            .apply { song.coverUrl?.let { runCatching { setArtworkUri(Uri.parse(it)) } } }
             .build()
 
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(song.id)
-            .setUri(streamUrl)
-            .setMediaMetadata(metadata)
-            .build()
+        val item = MediaItem.Builder().setMediaId(song.id).setUri(streamUrl).setMediaMetadata(meta).build()
+        val source = DefaultMediaSourceFactory(ctx).setDataSourceFactory(chunkedFactory).createMediaSource(item)
 
-        val mediaSource = DefaultMediaSourceFactory(ctx)
-            .setDataSourceFactory(chunkedFactory)
-            .createMediaSource(mediaItem)
-
-        player.setMediaSource(mediaSource)
+        player.setMediaSource(source)
         player.prepare()
         player.play()
+
+        // Jalankan service agar audio tetap berputar di latar belakang & muncul di notifikasi
+        runCatching {
+            ContextCompat.startForegroundService(ctx, Intent(ctx, PlaybackService::class.java))
+        }
     }
 
     fun play(songs: List<Song>, index: Int = 0) {
         if (songs.isEmpty()) return
         queue = songs.toMutableList()
-        val safeIndex = index.coerceIn(0, queue.lastIndex)
-        playAtIndex(safeIndex)
+        playAtIndex(index.coerceIn(0, queue.lastIndex))
     }
 
     private fun playAtIndex(index: Int) {
@@ -203,19 +171,17 @@ object PlayerManager {
         val song = queue[index]
 
         resolveJob?.cancel()
-        runCatching {
-            player.stop()
-            player.clearMediaItems()
-        }
+        runCatching { player.stop(); player.clearMediaItems() }
 
         currentSong.value = song
         durationMs.value = song.durationMs.toLong().coerceAtLeast(0L)
         positionMs.value = 0L
+        loadLyricsFor(song)
 
         val needsYt = YoutubeMusicSource.needsResolution(song)
-        val needsSpotify = SpotifyRepository.needsResolution(song)
+        val needsSp = SpotifyRepository.needsResolution(song)
 
-        if (!needsYt && !needsSpotify) {
+        if (!needsYt && !needsSp) {
             isLoadingStream.value = false
             runCatching { startPlaybackWithUrl(song, song.audioUrl) }
             return
@@ -224,106 +190,107 @@ object PlayerManager {
         isLoadingStream.value = true
         resolveJob = scope.launch {
             val resolved = runCatching {
-                if (needsYt) {
-                    YoutubeMusicSource.resolveSongAudioUrl(song)
-                } else {
-                    SpotifyRepository.resolveAudioUrl(song)
-                }
+                if (needsYt) YoutubeMusicSource.resolveSongAudioUrl(song)
+                else SpotifyRepository.resolveAudioUrl(song)
             }.getOrNull()
 
             if (resolved.isNullOrBlank()) {
                 isLoadingStream.value = false
-                appContext?.let {
-                    Toast.makeText(
-                        it,
-                        "Gagal memuat stream lagu ini, coba lagu lain",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+                appContext?.let { Toast.makeText(it, "Gagal memuat stream", Toast.LENGTH_SHORT).show() }
                 return@launch
             }
+            val updated = song.copy(audioUrl = resolved)
+            if (index in queue.indices) queue[index] = updated
+            currentSong.value = updated
+            runCatching { startPlaybackWithUrl(updated, resolved) }
+        }
+    }
 
-            val updatedSong = song.copy(audioUrl = resolved)
-            if (index in queue.indices) {
-                queue[index] = updatedSong
+    private fun loadLyricsFor(song: Song) {
+        lyricsJob?.cancel()
+        currentLyrics.value = listOf(0L to "Mencari lirik lagu...")
+        lyricsJob = scope.launch {
+            val lines = withContext(Dispatchers.IO) { fetchLrclib(song.title, song.artist) }
+            currentLyrics.value = if (lines.isNotEmpty()) lines else listOf(
+                0L to song.title,
+                2000L to "Oleh ${song.artist}",
+                4000L to "Lirik sinkron belum tersedia untuk lagu ini."
+            )
+        }
+    }
+
+    private fun fetchLrclib(title: String, artist: String): List<Pair<Long, String>> = runCatching {
+        val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?\\]|Official|Video|Lyrics|Audio", RegexOption.IGNORE_CASE), "").trim()
+        val q = URLEncoder.encode("$cleanTitle $artist", "UTF-8")
+        val req = Request.Builder().url("https://lrclib.net/api/search?q=$q").header("User-Agent", "AetherListening/1.0").build()
+        http.newCall(req).execute().use { resp ->
+            val arr = JSONArray(resp.body?.string().orEmpty())
+            if (arr.length() == 0) return emptyList()
+            val item = arr.getJSONObject(0)
+            val synced = item.optString("syncedLyrics", "")
+            if (synced.isNotBlank()) {
+                val regex = Regex("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\](.*)")
+                return synced.lines().mapNotNull { line ->
+                    val m = regex.find(line) ?: return@mapNotNull null
+                    val min = m.groupValues[1].toLongOrNull() ?: 0L
+                    val sec = (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 1000
+                    val text = m.groupValues[3].trim()
+                    if (text.isBlank()) null else (min * 60_000L + sec.toLong()) to text
+                }
             }
-            currentSong.value = updatedSong
+            val plain = item.optString("plainLyrics", "")
+            plain.lines().filter { it.isNotBlank() }.mapIndexed { idx, s -> (idx * 4000L) to s }
+        }
+    }.getOrDefault(emptyList())
 
-            runCatching {
-                startPlaybackWithUrl(updatedSong, resolved)
-            }.onFailure {
-                isLoadingStream.value = false
+    // ── Fitur Simpan Lagu Disukai & Playlist ("Best Song") ──
+    fun toggleLike(song: Song): Boolean {
+        val list = getSavedSongs("liked_songs").toMutableList()
+        val exists = list.any { it.id == song.id }
+        if (exists) list.removeAll { it.id == song.id } else list.add(0, song)
+        saveSongs("liked_songs", list)
+        return !exists
+    }
+
+    fun isLiked(song: Song): Boolean = getSavedSongs("liked_songs").any { it.id == song.id }
+
+    fun addToPlaylist(song: Song) {
+        val list = getSavedSongs("best_song_playlist").toMutableList()
+        if (list.none { it.id == song.id }) {
+            list.add(0, song)
+            saveSongs("best_song_playlist", list)
+        }
+    }
+
+    fun getSavedSongs(key: String): List<Song> {
+        val raw = appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)?.getString(key, "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Song(o.optString("id"), o.optString("title"), o.optString("artist"), o.optString("audioUrl"), o.optString("coverUrl"), o.optInt("durationMs"), Song.Source.YOUTUBE)
             }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveSongs(key: String, songs: List<Song>) {
+        val arr = JSONArray()
+        songs.forEach { s ->
+            arr.put(JSONObject().apply {
+                put("id", s.id); put("title", s.title); put("artist", s.artist)
+                put("audioUrl", s.audioUrl); put("coverUrl", s.coverUrl); put("durationMs", s.durationMs)
+            })
         }
+        appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)?.edit()?.putString(key, arr.toString())?.apply()
     }
 
-    fun addToQueue(songs: List<Song>) {
-        if (songs.isEmpty()) return
-        if (queue.isEmpty()) {
-            play(songs, 0)
-            return
-        }
-        queue.addAll(songs)
-    }
-
-    fun playNext(songs: List<Song>) {
-        if (songs.isEmpty()) return
-        if (queue.isEmpty()) {
-            play(songs, 0)
-            return
-        }
-        val insertAt = (currentIndex + 1).coerceAtMost(queue.size)
-        queue.addAll(insertAt, songs)
-    }
-
-    fun toggle() {
-        if (isLoadingStream.value == true) return
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            val song = currentSong.value
-            if (player.mediaItemCount == 0 ||
-                player.playbackState == Player.STATE_IDLE ||
-                (song != null && YoutubeMusicSource.needsResolution(song))
-            ) {
-                playAtIndex(currentIndex)
-            } else {
-                player.play()
-            }
-        }
-    }
-
-    fun next() {
-        if (queue.isEmpty()) return
-        val nextIndex = if (currentIndex + 1 < queue.size) currentIndex + 1 else 0
-        playAtIndex(nextIndex)
-    }
-
-    fun previous() {
-        if (queue.isEmpty()) return
-        if (player.currentPosition > 3000L) {
-            player.seekTo(0L)
-            return
-        }
-        val prevIndex = if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex
-        playAtIndex(prevIndex)
-    }
-
-    fun seekTo(position: Long) {
-        runCatching { player.seekTo(position) }
-    }
-
-    fun stop() {
-        resolveJob?.cancel()
-        isLoadingStream.value = false
-        runCatching {
-            player.stop()
-            player.clearMediaItems()
-        }
-        queue.clear()
-        currentSong.value = null
-    }
-
+    fun addToQueue(songs: List<Song>) { if (queue.isEmpty()) play(songs, 0) else queue.addAll(songs) }
+    fun playNext(songs: List<Song>) { if (queue.isEmpty()) play(songs, 0) else queue.addAll((currentIndex + 1).coerceAtMost(queue.size), songs) }
+    fun toggle() { if (player.isPlaying) player.pause() else if (player.mediaItemCount == 0) playAtIndex(currentIndex) else player.play() }
+    fun next() { if (queue.isNotEmpty()) playAtIndex(if (currentIndex + 1 < queue.size) currentIndex + 1 else 0) }
+    fun previous() { if (queue.isNotEmpty()) playAtIndex(if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex) }
+    fun seekTo(pos: Long) { runCatching { player.seekTo(pos) } }
+    fun stop() { resolveJob?.cancel(); runCatching { player.stop(); player.clearMediaItems() }; queue.clear(); currentSong.value = null }
     fun queue(): List<Song> = queue.toList()
 
     private fun startPositionTicker() {
@@ -331,13 +298,10 @@ object PlayerManager {
         positionTicker = scope.launch {
             while (true) {
                 positionMs.value = player.currentPosition.coerceAtLeast(0L)
-                kotlinx.coroutines.delay(500)
+                kotlinx.coroutines.delay(400)
             }
         }
     }
 
-    private fun stopPositionTicker() {
-        positionTicker?.cancel()
-        positionTicker = null
-    }
+    private fun stopPositionTicker() { positionTicker?.cancel(); positionTicker = null }
 }
