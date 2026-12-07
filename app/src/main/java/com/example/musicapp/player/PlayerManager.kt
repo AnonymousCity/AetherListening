@@ -1,5 +1,6 @@
 package com.example.musicapp.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -15,7 +16,9 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionToken
 import com.example.musicapp.data.Song
 import com.example.musicapp.spotify.repository.SpotifyRepository
 import com.example.musicapp.youtube.YoutubeMusicSource
@@ -120,6 +123,13 @@ object PlayerManager {
                 )
             }
             mediaSession = builder.build()
+
+            // Hubungkan MediaController ke PlaybackService agar muncul di Control Center & Lock Screen HP
+            val token = SessionToken(
+                context.applicationContext,
+                ComponentName(context.applicationContext, PlaybackService::class.java)
+            )
+            MediaController.Builder(context.applicationContext, token).buildAsync()
         }
     }
 
@@ -145,6 +155,8 @@ object PlayerManager {
         val meta = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
+            .setDisplayTitle(song.title)
+            .setSubtitle(song.artist)
             .apply { song.coverUrl?.let { runCatching { setArtworkUri(Uri.parse(it)) } } }
             .build()
 
@@ -155,7 +167,6 @@ object PlayerManager {
         player.prepare()
         player.play()
     }
-
     fun play(songs: List<Song>, index: Int = 0) {
         if (songs.isEmpty()) return
         queue = songs.toMutableList()
@@ -237,7 +248,6 @@ object PlayerManager {
             var bestObj: JSONObject? = null
             var bestDiff = Int.MAX_VALUE
 
-            // Pilih lirik sinkron yang durasinya paling mendekati durasi video lagu ini
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
                 val synced = obj.optString("syncedLyrics", "")
@@ -253,10 +263,9 @@ object PlayerManager {
             val chosen = bestObj ?: arr.getJSONObject(0)
             val lrcDurMs = (chosen.optDouble("duration", targetSec.toDouble()) * 1000.0).toLong()
             val songDurMs = song.durationMs.toLong()
-            // Jika video MV lebih panjang >4 detik dari lagu album, tambahkan kompensasi intro otomatis
             val autoIntroDelay = if (songDurMs > lrcDurMs + 4000L && lrcDurMs > 0L) {
                 (songDurMs - lrcDurMs).coerceAtMost(25_000L)
-            } else 1400L // Kompensasi buffer awal ExoPlayer agar lirik tidak mendahului penyanyi
+            } else 1400L
 
             val synced = chosen.optString("syncedLyrics", "")
             if (synced.isNotBlank()) {
@@ -276,7 +285,6 @@ object PlayerManager {
                 if (parsed.size > 1) return parsed
             }
 
-            // Jika hanya ada plainLyrics, bagi rata mengikuti total durasi lagu agar tidak lari cepat
             val plainLines = chosen.optString("plainLyrics", "").lines().map { it.trim() }.filter { it.isNotBlank() }
             if (plainLines.isEmpty()) return emptyList()
             val totalMs = song.durationMs.toLong().coerceAtLeast(180_000L)
@@ -285,7 +293,6 @@ object PlayerManager {
         }
     }.getOrDefault(emptyList())
 
-    // ── Sleep Timer (Dipindah ke Player) ──
     fun setSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
         sleepTimerMinutes.value = minutes
@@ -304,7 +311,6 @@ object PlayerManager {
         }
     }
 
-    // ── Sistem Custom Playlist (Buat Playlist Nama Bebas + Simpan Lagu) ──
     fun getPlaylistNames(): List<String> {
         val prefs = appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)
         val raw = prefs?.getString("custom_playlist_names", null)
