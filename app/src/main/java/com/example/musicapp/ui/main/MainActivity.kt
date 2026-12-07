@@ -6,9 +6,15 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,7 +33,10 @@ import com.example.musicapp.databinding.ActivityMainBinding
 import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.ui.login.LoginActivity
 import com.example.musicapp.ui.player.PlayerActivity
+import com.example.musicapp.youtube.YoutubeMusicSource
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -35,12 +44,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
     private lateinit var adapter: SongAdapter
+    private lateinit var suggestionsBox: LinearLayout
+    private var suggestJob: Job? = null
+    private var activePlaylistName: String = "Best Song"
 
     private val colorLime = Color.parseColor("#D8F54A")
     private val colorSurface = Color.parseColor("#1C1826")
     private val colorMuted = Color.parseColor("#9A93A8")
 
-    // Pemilih gambar dari galeri HP untuk Avatar kustom
     private val galleryLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -65,6 +76,7 @@ class MainActivity : AppCompatActivity() {
 
         bindUserInfo()
         setupSettingsActions()
+        setupLiveSearchSuggestions()
 
         adapter = SongAdapter { _, pos ->
             val currentList = adapter.currentList.toList()
@@ -75,14 +87,6 @@ class MainActivity : AppCompatActivity() {
         binding.rvResults.layoutManager = LinearLayoutManager(this)
         binding.rvResults.adapter = adapter
 
-        binding.etSearch.setOnEditorActionListener { v, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                viewModel.search(v.text.toString())
-                true
-            } else false
-        }
-
-        // Klik foto profil di atas atau di Pengaturan -> Buka dialog pilih Avatar bebas
         val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
         binding.cardHeaderAvatar.setOnClickListener(avatarClick)
         binding.headerUserBox.setOnClickListener(avatarClick)
@@ -90,7 +94,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnTopSearch.setOnClickListener { selectTab(1) }
         binding.btnTopLiked.setOnClickListener { showLikedCollection() }
-        binding.btnSpotifyConnect.setOnClickListener { showBestSongPlaylist() }
+        binding.btnSpotifyConnect.setOnClickListener { showPlaylistManagerDialog() }
+
+        // Ketuk judul section di Tab Pustaka untuk ganti atau buat playlist baru
+        binding.tvSectionTitle.setOnClickListener { showPlaylistManagerDialog() }
 
         binding.chipAll.setOnClickListener { highlightChip(0); viewModel.search("Top Hits Music Audio") }
         binding.chipNew.setOnClickListener { highlightChip(1); viewModel.search("New Release Music Official Audio") }
@@ -171,6 +178,155 @@ class MainActivity : AppCompatActivity() {
             viewModel.search("Lagu Pop Indonesia Terpopuler")
         }
     }
+    private fun setupLiveSearchSuggestions() {
+        suggestionsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(36, 8, 36, 12)
+        }
+        val parent = binding.contentMain
+        val searchIdx = parent.indexOfChild(binding.searchBoxCard)
+        if (searchIdx >= 0) {
+            parent.addView(suggestionsBox, searchIdx + 1)
+        }
+
+        binding.etSearch.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                suggestionsBox.visibility = View.GONE
+                viewModel.search(v.text.toString())
+                true
+            } else false
+        }
+
+        binding.etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = s?.toString()?.trim().orEmpty()
+                suggestJob?.cancel()
+                if (query.length < 2 || binding.searchBoxCard.visibility != View.VISIBLE) {
+                    suggestionsBox.visibility = View.GONE
+                    return
+                }
+                suggestJob = lifecycleScope.launch {
+                    delay(220)
+                    val list = YoutubeMusicSource.fetchSuggestions(query)
+                    renderSuggestionRows(list)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    private fun renderSuggestionRows(items: List<String>) {
+        suggestionsBox.removeAllViews()
+        if (items.isEmpty() || binding.searchBoxCard.visibility != View.VISIBLE) {
+            suggestionsBox.visibility = View.GONE
+            return
+        }
+        suggestionsBox.visibility = View.VISIBLE
+        items.forEach { text ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(24, 24, 24, 24)
+                setOnClickListener {
+                    binding.etSearch.setText(text)
+                    binding.etSearch.setSelection(text.length)
+                    suggestionsBox.visibility = View.GONE
+                    viewModel.search(text)
+                }
+            }
+            val iconTv = TextView(this).apply {
+                this.text = "🔍"
+                textSize = 14f
+                setPadding(0, 0, 28, 0)
+            }
+            val labelTv = TextView(this).apply {
+                this.text = text
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val arrowTv = TextView(this).apply {
+                this.text = "↖"
+                setTextColor(colorLime)
+                textSize = 17f
+                setPadding(20, 0, 8, 0)
+                setOnClickListener {
+                    binding.etSearch.setText("$text ")
+                    binding.etSearch.setSelection(binding.etSearch.text?.length ?: 0)
+                }
+            }
+            row.addView(iconTv)
+            row.addView(labelTv)
+            row.addView(arrowTv)
+            suggestionsBox.addView(row)
+        }
+    }
+
+    private fun showPlaylistManagerDialog() {
+        val playlists = PlayerManager.getPlaylistNames()
+        val likedCount = PlayerManager.getSavedSongs("liked_songs").size
+        val items = mutableListOf(
+            "➕ Buat Playlist Baru...",
+            "❤️ Koleksi Disukai ($likedCount lagu)"
+        )
+        playlists.forEach { name ->
+            val count = PlayerManager.getSongsInPlaylist(name).size
+            items.add("🎵 Playlist: $name ($count lagu)")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Pustaka & Playlist Kamu")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> showCreatePlaylistFromMainDialog()
+                    1 -> showLikedCollection()
+                    else -> {
+                        val chosen = playlists[which - 2]
+                        activePlaylistName = chosen
+                        openNamedPlaylist(chosen)
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showCreatePlaylistFromMainDialog() {
+        val input = EditText(this).apply {
+            hint = "Masukkan nama playlist baru..."
+            setPadding(48, 32, 48, 32)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Buat Playlist Baru")
+            .setView(input)
+            .setPositiveButton("Buat Playlist") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    PlayerManager.createCustomPlaylist(name)
+                    activePlaylistName = name
+                    PlayerManager.currentSong.value?.let { current ->
+                        PlayerManager.addSongToNamedPlaylist(name, current)
+                    }
+                    openNamedPlaylist(name)
+                    Toast.makeText(this, "Playlist \"$name\" berhasil dibuat!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun openNamedPlaylist(name: String) {
+        selectTab(2)
+        val songs = PlayerManager.getSongsInPlaylist(name)
+        binding.tvSectionTitle.text = "Playlist · $name (${songs.size} lagu) ⌄ [Ketuk Ganti/Buat]"
+        if (songs.isNotEmpty()) {
+            adapter.submit(songs)
+        } else {
+            Toast.makeText(this, "Playlist \"$name\" masih kosong. Putar lagu lalu tekan + Playlist!", Toast.LENGTH_LONG).show()
+            adapter.submit(emptyList())
+        }
+    }
 
     private fun showAvatarPickerDialog() {
         val options = arrayOf(
@@ -231,68 +387,47 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupSettingsActions() {
         binding.setBackup.setOnClickListener {
-            val bestCount = PlayerManager.getSavedSongs("best_song_playlist").size
+            val count = PlayerManager.getPlaylistNames().size
             val likedCount = PlayerManager.getSavedSongs("liked_songs").size
-            binding.tvBackupSub.text = "Tercadangkan ($bestCount Best Song, $likedCount Disukai)"
-            Toast.makeText(this, "Data pustaka berhasil dicadangkan!", Toast.LENGTH_SHORT).show()
+            binding.tvBackupSub.text = "Tercadangkan ($count Playlist, $likedCount Disukai)"
+            Toast.makeText(this, "Semua playlist berhasil dicadangkan!", Toast.LENGTH_SHORT).show()
         }
-
         binding.setGeneral.setOnClickListener {
             val items = arrayOf("Bahasa Indonesia (Aktif)", "English (US)", "Filter Konten Eksplisit: ON")
             AlertDialog.Builder(this).setTitle("Pengaturan Umum").setItems(items) { _, i ->
                 binding.tvGeneralSub.text = items[i]
             }.show()
         }
-
         binding.setPlayback.setOnClickListener {
-            val qualities = arrayOf(
-                "Hi-Res Audio (Opus · 160 kbps)",
-                "Kualitas Tinggi (AAC · 147 kbps)",
-                "Hemat Data (64 kbps)",
-                "Sleep Timer: Matikan musik dalam 30 Menit"
-            )
-            AlertDialog.Builder(this).setTitle("Pemutaran & Kualitas Audio").setItems(qualities) { _, i ->
+            val qualities = arrayOf("Hi-Res Audio (Opus · 160 kbps)", "Kualitas Tinggi (AAC · 147 kbps)", "Hemat Data (64 kbps)")
+            AlertDialog.Builder(this).setTitle("Kualitas Streaming Audio").setItems(qualities) { _, i ->
                 binding.tvPlaybackSub.text = qualities[i]
-                Toast.makeText(this, "Mode dipilih: ${qualities[i]}", Toast.LENGTH_SHORT).show()
             }.show()
         }
-
         binding.setAppearance.setOnClickListener {
-            val themes = arrayOf(
-                "Tema Gelap Aether · Aksen Neon Lime",
-                "AMOLED Pitch Black · Hemat Baterai",
-                "Deep Purple Ryze · Cover Bulat"
-            )
+            val themes = arrayOf("Tema Gelap Aether · Aksen Neon Lime", "AMOLED Pitch Black · Hemat Baterai", "Deep Purple Ryze · Cover Bulat")
             AlertDialog.Builder(this).setTitle("Tampilan & Tema").setItems(themes) { _, i ->
                 binding.tvAppearanceSub.text = themes[i]
             }.show()
         }
-
         binding.setLyrics.setOnClickListener {
-            val sources = arrayOf(
-                "Sumber: BiniLyrics & LRCLIB (Auto-Sync)",
-                "Ukuran Teks Lirik: Besar (26sp)",
-                "Terjemahan Lirik Otomatis: Aktif"
-            )
+            val sources = arrayOf("Sumber: BiniLyrics & LRCLIB (Smart Duration Sync)", "Ukuran Teks Lirik: Besar (25sp)", "Auto-Intro MV Delay Compensation: Aktif")
             AlertDialog.Builder(this).setTitle("Pengaturan Lirik").setItems(sources) { _, i ->
                 binding.tvLyricsSub.text = sources[i]
             }.show()
         }
-
         binding.setDynamicIsland.setOnClickListener {
             Toast.makeText(this, "Pemutaran Latar Belakang & Dynamic Mini-Player Aktif!", Toast.LENGTH_SHORT).show()
         }
-
         binding.setDataCache.setOnClickListener {
             runCatching { Glide.get(this).clearMemory() }
             binding.tvCacheSub.text = "Cache berhasil dibersihkan (0 MB terpakai)"
-            Toast.makeText(this, "Cache gambar & stream berhasil dibersihkan!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Cache berhasil dibersihkan!", Toast.LENGTH_SHORT).show()
         }
-
         binding.setAbout.setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("AetherListening v2.0")
-                .setMessage("Pemutar Musik Hi-Res Tanpa Iklan dengan Lirik Sinkron Otomatis, Pemutaran Latar Belakang, dan Koleksi Playlist.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setTitle("AetherListening v2.1")
+                .setMessage("Pemutar Musik Hi-Res dengan Live Search Suggestions, Custom Playlist Builder, Smart Synced Lyrics, dan Sleep Timer.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .show()
         }
@@ -301,17 +436,9 @@ class MainActivity : AppCompatActivity() {
     private fun showLikedCollection() {
         selectTab(2)
         val liked = PlayerManager.getSavedSongs("liked_songs")
-        binding.tvSectionTitle.text = "Koleksi · Disukai (${liked.size} lagu)"
+        binding.tvSectionTitle.text = "Koleksi · Disukai (${liked.size} lagu) ⌄ [Ketuk Ganti Playlist]"
         if (liked.isNotEmpty()) adapter.submit(liked)
         else Toast.makeText(this, "Belum ada lagu disukai. Tekan ♡ di Player!", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun showBestSongPlaylist() {
-        selectTab(2)
-        val best = PlayerManager.getSavedSongs("best_song_playlist")
-        binding.tvSectionTitle.text = "Pustaka · Best Song (${best.size} lagu)"
-        if (best.isNotEmpty()) adapter.submit(best)
-        else Toast.makeText(this, "Tekan tombol + di Player untuk menyimpan ke Best Song!", Toast.LENGTH_SHORT).show()
     }
 
     private fun bindUserInfo() {
@@ -319,11 +446,9 @@ class MainActivity : AppCompatActivity() {
         val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
         val name = prefs.getString("display_name", null)?.takeIf { it.isNotBlank() }
-            ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() }
-            ?: "Rakhan Alfiansyah"
+            ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() } ?: "Rakhan Alfiansyah"
         val email = prefs.getString("email", null)?.takeIf { it.isNotBlank() }
-            ?: firebaseUser?.email?.takeIf { it.isNotBlank() }
-            ?: "listener@aether.app"
+            ?: firebaseUser?.email?.takeIf { it.isNotBlank() } ?: "listener@aether.app"
         val photo = prefs.getString("photo_url", null) ?: firebaseUser?.photoUrl?.toString()
 
         binding.tvHeaderName.text = name
@@ -358,6 +483,7 @@ class MainActivity : AppCompatActivity() {
             card.setCardBackgroundColor(if (active) colorLime else Color.TRANSPARENT)
             navIcons[i].imageTintList = ColorStateList.valueOf(if (active) Color.BLACK else colorMuted)
         }
+        suggestionsBox.visibility = View.GONE
 
         when (index) {
             0 -> {
@@ -383,11 +509,11 @@ class MainActivity : AppCompatActivity() {
                 binding.cardDiscover.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.GONE
 
-                val best = PlayerManager.getSavedSongs("best_song_playlist")
+                val playlistSongs = PlayerManager.getSongsInPlaylist(activePlaylistName)
                 val liked = PlayerManager.getSavedSongs("liked_songs")
-                val combined = (best + liked).distinctBy { it.id }
-                binding.tvSectionTitle.text = "Pustaka · Best Song & Disukai (${combined.size} lagu)"
-                if (combined.isNotEmpty()) adapter.submit(combined)
+                val listToShow = playlistSongs.ifEmpty { liked }
+                binding.tvSectionTitle.text = "Playlist · $activePlaylistName (${listToShow.size} lagu) ⌄ [Ketuk Buat/Pilih]"
+                if (listToShow.isNotEmpty()) adapter.submit(listToShow)
                 else adapter.submit(PlayerManager.queue().ifEmpty { viewModel.currentResults })
             }
             3 -> {
