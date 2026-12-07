@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -20,13 +21,6 @@ object YoutubeMusicSource {
     private const val TAG = "YoutubeMusicSource"
     private const val PREFIX = "yt:"
 
-    private const val UA_IOS =
-        "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)"
-    private const val UA_VR =
-        "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-    private const val UA_WEB =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
-
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -34,8 +28,58 @@ object YoutubeMusicSource {
         .followSslRedirects(true)
         .build()
 
+    private data class YTClient(
+        val name: String,
+        val version: String,
+        val id: String,
+        val ua: String,
+        val osName: String,
+        val osVer: String,
+        val make: String,
+        val model: String,
+        val sdk: Int? = null
+    )
+
+    // Konfigurasi STREAM_FALLBACK_CLIENTS dari YTPlayerUtils.kt (ArchiveTune / BitChord)
+    private val ARCHIVETUNE_CLIENTS = listOf(
+        YTClient(
+            name = "VISIONOS",
+            version = "0.1",
+            id = "101",
+            ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            osName = "visionOS",
+            osVer = "1.3.21O771",
+            make = "Apple",
+            model = "RealityDevice14,1"
+        ),
+        YTClient(
+            name = "ANDROID_VR",
+            version = "1.61.48",
+            id = "28",
+            ua = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3) gzip",
+            osName = "Android",
+            osVer = "12",
+            make = "Oculus",
+            model = "Quest 3",
+            sdk = 32
+        ),
+        YTClient(
+            name = "IOS",
+            version = "20.03.02",
+            id = "5",
+            ua = "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)",
+            osName = "iPhone",
+            osVer = "18.2.1.22C161",
+            make = "Apple",
+            model = "iPhone16,2"
+        )
+    )
+
     @Volatile
-    var lastResolvedUserAgent: String = UA_IOS
+    private var visitorData: String? = null
+
+    @Volatile
+    var lastResolvedUserAgent: String = ARCHIVETUNE_CLIENTS.first().ua
         private set
 
     fun needsResolution(song: Song): Boolean = song.audioUrl.startsWith(PREFIX)
@@ -64,141 +108,119 @@ object YoutubeMusicSource {
                         source = Song.Source.YOUTUBE,
                     )
                 }
-        }.getOrElse {
-            Log.w(TAG, "searchSongs error: ${it.message}")
-            emptyList()
-        }
+        }.getOrElse { emptyList() }
     }
 
     suspend fun resolveSongAudioUrl(song: Song): String? = withContext(Dispatchers.IO) {
         if (!needsResolution(song)) return@withContext song.audioUrl
         val watchUrl = song.audioUrl.removePrefix(PREFIX)
 
-        // 1. Coba stream YouTube (HLS iOS / Chunked VR)
         resolveStreamUrl(watchUrl)?.let { return@withContext it }
 
-        // 2. Fallback instan ke SoundCloud (built-in di NewPipeExtractor, 100% bebas HTTP 403 YouTube)
-        resolveViaSoundCloud("${song.title} ${song.artist}")?.let { return@withContext it }
-
-        null
+        // Cadangan otomatis ke SoundCloud jika video spesifik dikunci regional
+        resolveViaSoundCloud("${song.title} ${song.artist}")
     }
 
     suspend fun resolveStreamUrl(watchUrl: String): String? = withContext(Dispatchers.IO) {
         val videoId = extractId(watchUrl) ?: return@withContext null
+        val vData = visitorData ?: fetchVisitorData().also { visitorData = it }
 
-        // 1. Prioritas Utama: Client IOS hlsManifestUrl (.m3u8) -> Bebas blokir Range HTTP 403 di ExoPlayer
-        fetchInnertubeIosHls(videoId)?.let {
-            lastResolvedUserAgent = UA_IOS
-            return@withContext it
+        // 1. Jalankan YTPlayerUtils loop seperti ArchiveTune & BitChord (VISIONOS -> ANDROID_VR -> IOS)
+        for (client in ARCHIVETUNE_CLIENTS) {
+            val url = fetchPlayerStream(videoId, client, vData)
+            if (!url.isNullOrBlank()) {
+                lastResolvedUserAgent = client.ua
+                return@withContext url
+            }
         }
 
-        // 2. Prioritas Kedua: ANDROID_VR dengan verifikasi full stream
-        fetchInnertubeVr(videoId)?.let {
-            lastResolvedUserAgent = UA_VR
-            return@withContext it
-        }
-
-        null
+        // 2. Fallback ke NewPipeExtractor v0.24.6
+        runCatching {
+            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            info.audioStreams
+                .filter { !it.content.isNullOrBlank() }
+                .maxByOrNull { it.averageBitrate + if (it.format?.suffix.equals("m4a", true)) 500_000 else 0 }
+                ?.content
+                ?.also { lastResolvedUserAgent = ARCHIVETUNE_CLIENTS[2].ua }
+        }.getOrNull()
     }
 
-    /**
-     * Cadangan otomatis menggunakan SoundCloud bawaan NewPipeExtractor.
-     * SoundCloud tidak memakai proteksi poToken/cipher googlevideo.com sehingga selalu berhasil diputar.
-     */
     suspend fun resolveViaSoundCloud(query: String): String? = withContext(Dispatchers.IO) {
         runCatching {
             val sc = ServiceList.SoundCloud
             val search = sc.getSearchExtractor(query.trim())
             search.fetchPage()
-            val firstTrack = search.initialPage.items
-                .filterIsInstance<StreamInfoItem>()
-                .firstOrNull { it.url.isNotBlank() }
-                ?: return@runCatching null
-
-            val info = StreamInfo.getInfo(sc, firstTrack.url)
-            val stream = info.audioStreams
-                .firstOrNull { !it.content.isNullOrBlank() && !it.content.contains(".m3u8") }
-                ?.content
+            val track = search.initialPage.items.filterIsInstance<StreamInfoItem>()
+                .firstOrNull { it.url.isNotBlank() } ?: return@runCatching null
+            val info = StreamInfo.getInfo(sc, track.url)
+            info.audioStreams.firstOrNull { !it.content.isNullOrBlank() && !it.content.contains(".m3u8") }?.content
                 ?: info.audioStreams.firstOrNull { !it.content.isNullOrBlank() }?.content
-                ?: info.hlsUrl?.takeIf { it.isNotBlank() }
-
-            if (!stream.isNullOrBlank()) {
-                lastResolvedUserAgent = UA_WEB
-            }
-            stream
-        }.onFailure {
-            Log.w(TAG, "SoundCloud fallback gagal: ${it.message}")
         }.getOrNull()
     }
 
-    private fun fetchInnertubeIosHls(id: String): String? = runCatching {
-        val body = JSONObject().apply {
-            put("videoId", id)
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
-            put("context", JSONObject().put("client", JSONObject().apply {
-                put("clientName", "IOS")
-                put("clientVersion", "20.03.02")
-                put("deviceMake", "Apple")
-                put("deviceModel", "iPhone16,2")
-                put("osName", "iPhone")
-                put("osVersion", "18.2.1.22C161")
-                put("hl", "en")
-                put("gl", "US")
-            }))
-        }.toString().toRequestBody("application/json".toMediaType())
-
-        val req = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .post(body)
-            .header("User-Agent", UA_IOS)
-            .header("X-YouTube-Client-Name", "5")
-            .header("X-YouTube-Client-Version", "20.03.02")
-            .build()
-
+    private fun fetchVisitorData(): String? = runCatching {
+        val req = Request.Builder().url("https://www.youtube.com/sw.js_data")
+            .header("User-Agent", ARCHIVETUNE_CLIENTS.first().ua).build()
         http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val sd = JSONObject(resp.body?.string().orEmpty()).optJSONObject("streamingData") ?: return null
-            // Utamakan hlsManifestUrl (.m3u8) karena segmen HLS tidak pernah terkena HTTP 403 di ExoPlayer
-            sd.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
+            val clean = resp.body?.string().orEmpty().removePrefix(")]}'\n").removePrefix(")]}'")
+            JSONArray(clean).optJSONArray(0)?.optJSONArray(2)?.optJSONArray(0)?.optJSONArray(0)?.optString(13)
         }
     }.getOrNull()
 
-    private fun fetchInnertubeVr(id: String): String? = runCatching {
+    private fun fetchPlayerStream(videoId: String, c: YTClient, vData: String?): String? = runCatching {
+        val clientJson = JSONObject().apply {
+            put("clientName", c.name)
+            put("clientVersion", c.version)
+            put("osName", c.osName)
+            put("osVersion", c.osVer)
+            put("deviceMake", c.make)
+            put("deviceModel", c.model)
+            put("hl", "en")
+            put("gl", "US")
+            if (c.sdk != null) put("androidSdkVersion", c.sdk)
+            if (!vData.isNullOrBlank()) put("visitorData", vData)
+        }
         val body = JSONObject().apply {
-            put("videoId", id)
+            put("videoId", videoId)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
-            put("context", JSONObject().put("client", JSONObject().apply {
-                put("clientName", "ANDROID_VR")
-                put("clientVersion", "1.62.27")
-                put("osName", "Android")
-                put("osVersion", "12L")
-                put("androidSdkVersion", 32)
-                put("hl", "en")
-                put("gl", "US")
-            }))
+            put("context", JSONObject().put("client", clientJson))
         }.toString().toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .url("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
             .post(body)
-            .header("User-Agent", UA_VR)
-            .header("X-YouTube-Client-Name", "28")
-            .header("X-YouTube-Client-Version", "1.62.27")
+            .header("User-Agent", c.ua)
+            .header("X-YouTube-Client-Name", c.id)
+            .header("X-YouTube-Client-Version", c.version)
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .apply { if (!vData.isNullOrBlank()) header("X-Goog-Visitor-Id", vData) }
             .build()
 
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val sd = JSONObject(resp.body?.string().orEmpty()).optJSONObject("streamingData") ?: return null
-            val arr = sd.optJSONArray("adaptiveFormats") ?: return null
-            for (i in 0 until arr.length()) {
-                val f = arr.optJSONObject(i) ?: continue
-                val u = f.optString("url")
-                val mime = f.optString("mimeType")
-                if (u.isNotBlank() && mime.contains("audio/mp4")) return u
+            val root = JSONObject(resp.body?.string().orEmpty())
+            if (root.optJSONObject("playabilityStatus")?.optString("status") != "OK") return null
+            val sd = root.optJSONObject("streamingData") ?: return null
+            val arr = sd.optJSONArray("adaptiveFormats")
+            var bestUrl: String? = null
+            var bestScore = -1
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val f = arr.optJSONObject(i) ?: continue
+                    val u = f.optString("url")
+                    val mime = f.optString("mimeType")
+                    if (u.isNotBlank() && mime.startsWith("audio/")) {
+                        val score = f.optInt("bitrate", 0) + if (mime.contains("mp4")) 500_000 else 0
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestUrl = u
+                        }
+                    }
+                }
             }
-            null
+            bestUrl ?: sd.optString("hlsManifestUrl").takeIf { it.isNotBlank() }
         }
     }.getOrNull()
 
