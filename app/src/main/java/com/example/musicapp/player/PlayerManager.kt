@@ -1,6 +1,7 @@
 package com.example.musicapp.player
 
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.MutableLiveData
 import androidx.media3.common.AudioAttributes
@@ -9,7 +10,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -32,6 +35,7 @@ object PlayerManager {
 
     private var queue: MutableList<Song> = mutableListOf()
     private var currentIndex: Int = 0
+    private var triedSoundCloudFallback: Boolean = false
 
     val currentSong = MutableLiveData<Song?>(null)
     val isPlaying = MutableLiveData(false)
@@ -76,13 +80,29 @@ object PlayerManager {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val song = currentSong.value
+                // Jika stream YouTube terkena HTTP 403 di ExoPlayer, otomatis alihkan ke stream SoundCloud
+                if (song != null && !triedSoundCloudFallback) {
+                    triedSoundCloudFallback = true
+                    isLoadingStream.value = true
+                    resolveJob?.cancel()
+                    resolveJob = scope.launch {
+                        val scUrl = YoutubeMusicSource.resolveViaSoundCloud("${song.title} ${song.artist}")
+                        isLoadingStream.value = false
+                        if (!scUrl.isNullOrBlank()) {
+                            startPlaybackWithUrl(song, scUrl)
+                        } else {
+                            appContext?.let {
+                                Toast.makeText(it, "Gagal memutar (${error.errorCodeName})", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    return
+                }
+
                 isLoadingStream.value = false
                 appContext?.let {
-                    Toast.makeText(
-                        it,
-                        "Gagal memutar (${error.errorCodeName})",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Toast.makeText(it, "Gagal memutar (${error.errorCodeName})", Toast.LENGTH_SHORT).show()
                 }
             }
         })
@@ -107,24 +127,49 @@ object PlayerManager {
 
     fun mediaSession(): MediaSession? = mediaSession
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun startPlaybackWithUrl(song: Song, streamUrl: String) {
         val ctx = appContext ?: return
-        val ua = YoutubeMusicSource.lastResolvedUserAgent.ifBlank {
-            YoutubeMusicSource.detectUserAgentForUrl(streamUrl)
-        }
+        val ua = YoutubeMusicSource.lastResolvedUserAgent
 
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
+        val baseHttpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(ua)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(15_000)
+
+        // Teknik InnerTune / Metrolist GitHub: Potong request googlevideo.com menjadi chunk 512KB
+        // agar server YouTube tidak membalas HTTP 403 Forbidden (ERROR_CODE_IO_BAD_HTTP_STATUS)
+        val chunkedFactory = ResolvingDataSource.Factory(baseHttpFactory) { dataSpec: DataSpec ->
+            val uri = dataSpec.uri
+            val host = uri.host.orEmpty()
+            if (host.contains("googlevideo.com") && !uri.path.orEmpty().endsWith(".m3u8")) {
+                val start = dataSpec.position
+                val length = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length.coerceAtMost(512 * 1024L)
+                } else {
+                    512 * 1024L
+                }
+                val end = start + length - 1
+                val rangedUri = uri.buildUpon()
+                    .appendQueryParameter("range", "$start-$end")
+                    .build()
+                dataSpec.buildUpon()
+                    .setUri(rangedUri)
+                    .setPosition(0)
+                    .setLength(C.LENGTH_UNSET.toLong())
+                    .build()
+            } else {
+                dataSpec
+            }
+        }
 
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .apply {
                 song.coverUrl?.let {
-                    runCatching { setArtworkUri(android.net.Uri.parse(it)) }
+                    runCatching { setArtworkUri(Uri.parse(it)) }
                 }
             }
             .build()
@@ -136,7 +181,7 @@ object PlayerManager {
             .build()
 
         val mediaSource = DefaultMediaSourceFactory(ctx)
-            .setDataSourceFactory(dataSourceFactory)
+            .setDataSourceFactory(chunkedFactory)
             .createMediaSource(mediaItem)
 
         player.setMediaSource(mediaSource)
@@ -154,6 +199,7 @@ object PlayerManager {
     private fun playAtIndex(index: Int) {
         if (index !in queue.indices) return
         currentIndex = index
+        triedSoundCloudFallback = false
         val song = queue[index]
 
         resolveJob?.cancel()
