@@ -31,8 +31,6 @@ android {
 
     signingConfigs {
         getByName("debug") {
-            // Reuse a stable debug keystore if present (keeps SHA-1 constant
-            // for Firebase / Google Sign-In across machines & CI builds).
             val ks = rootProject.file("ci-debug.keystore")
             if (ks.exists()) {
                 storeFile = ks
@@ -46,12 +44,12 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // For a personal app you can sign release with the debug key too.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -63,6 +61,9 @@ android {
 }
 
 dependencies {
+    // ── Java 8+ API Desugaring (Wajib untuk NewPipeExtractor / Mozilla Rhino) ──
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
+
     // ── AndroidX core / UI ───────────────────────────────────────────────
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
@@ -84,8 +85,10 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.2.2")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
-    // ── Media playback (ExoPlayer + background service) ─────────────────
+    // ── Media playback (ExoPlayer + HLS + DASH + background service) ────
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
@@ -108,6 +111,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
 
     // ── YouTube Music audio resolver (NewPipeExtractor via JitPack) ──────
-    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.24.5")
-
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.24.6")
 }
