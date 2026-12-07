@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -47,9 +48,11 @@ class MainActivity : AppCompatActivity() {
 
         bindUserInfo()
 
-        adapter = SongAdapter { song, _ ->
-            val idx = viewModel.currentResults.indexOf(song).coerceAtLeast(0)
-            PlayerManager.play(viewModel.currentResults, idx)
+        adapter = SongAdapter { song, pos ->
+            val currentList = adapter.currentList.toList()
+            val listToPlay = currentList.ifEmpty { viewModel.currentResults }
+            val safeIdx = pos.coerceIn(0, (listToPlay.size - 1).coerceAtLeast(0))
+            PlayerManager.play(listToPlay, safeIdx)
         }
         binding.rvResults.layoutManager = LinearLayoutManager(this)
         binding.rvResults.adapter = adapter
@@ -62,8 +65,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnTopSearch.setOnClickListener { selectTab(1) }
-        binding.btnTopLiked.setOnClickListener { selectTab(2) }
-        binding.btnSpotifyConnect.setOnClickListener { selectTab(1) }
+        binding.btnTopLiked.setOnClickListener { showLikedCollection() }
+        binding.btnSpotifyConnect.setOnClickListener { showBestSongPlaylist() }
 
         binding.chipAll.setOnClickListener {
             highlightChip(0)
@@ -75,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.chipTrending.setOnClickListener {
             highlightChip(2)
-            viewModel.search("Trending Music Indonesia Global")
+            viewModel.search("Trending Music Indonesia")
         }
         binding.chipTop.setOnClickListener {
             highlightChip(3)
@@ -97,12 +100,11 @@ class MainActivity : AppCompatActivity() {
         binding.navLibraryCard.setOnClickListener { selectTab(2) }
         binding.navProfileCard.setOnClickListener { selectTab(3) }
 
-        // Tombol Keluar: hapus semua SharedPreferences sesi dan paksa tampilkan halaman Login
         binding.btnLogout.setOnClickListener {
             PlayerManager.stop()
             runCatching { FirebaseAuth.getInstance().signOut() }
-            listOf("music_app_session", "session_prefs", "session", "aether_user_prefs", "${packageName}_preferences").forEach { prefName ->
-                getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().apply()
+            listOf("music_app_session", "session_prefs", "session", "aether_user_prefs", "${packageName}_preferences").forEach {
+                getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().apply()
             }
             val intent = Intent(this, LoginActivity::class.java).apply {
                 putExtra("force_login", true)
@@ -125,8 +127,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.loading.collect { loading ->
-                    binding.progressBar.visibility =
-                        if (loading) View.VISIBLE else View.GONE
+                    binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
                 }
             }
         }
@@ -149,8 +150,7 @@ class MainActivity : AppCompatActivity() {
         }
         PlayerManager.isPlaying.observe(this) { playing ->
             binding.miniPlayer.btnPlayPause.setImageResource(
-                if (playing) android.R.drawable.ic_media_pause
-                else android.R.drawable.ic_media_play
+                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
             )
         }
         PlayerManager.isLoadingStream.observe(this) { loading ->
@@ -159,7 +159,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (viewModel.currentResults.isEmpty()) {
-            viewModel.search("Chill Lofi Electronic Beats")
+            viewModel.search("Lagu Pop Indonesia Terpopuler")
+        }
+    }
+
+    private fun showLikedCollection() {
+        selectTab(2)
+        val liked = PlayerManager.getSavedSongs("liked_songs")
+        binding.tvSectionTitle.text = "Koleksi · Disukai (${liked.size} lagu)"
+        if (liked.isNotEmpty()) {
+            adapter.submit(liked)
+        } else {
+            Toast.makeText(this, "Belum ada lagu disukai. Tekan ♡ di Player untuk menyimpan!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showBestSongPlaylist() {
+        selectTab(2)
+        val best = PlayerManager.getSavedSongs("best_song_playlist")
+        binding.tvSectionTitle.text = "Pustaka · Best Song (${best.size} lagu)"
+        if (best.isNotEmpty()) {
+            adapter.submit(best)
+        } else {
+            Toast.makeText(this, "Tekan tombol + di Player untuk menambah lagu ke Best Song!", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -173,8 +195,7 @@ class MainActivity : AppCompatActivity() {
         val email = prefs.getString("email", null)?.takeIf { it.isNotBlank() }
             ?: firebaseUser?.email?.takeIf { it.isNotBlank() }
             ?: "rakanalfiansyah2008@gmail.com"
-        val photo = prefs.getString("photo_url", null)
-            ?: firebaseUser?.photoUrl?.toString()
+        val photo = prefs.getString("photo_url", null) ?: firebaseUser?.photoUrl?.toString()
 
         binding.tvHeaderName.text = name
         binding.tvProfileName.text = name
@@ -197,18 +218,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectTab(index: Int) {
-        val navCards = listOf(
-            binding.navHomeCard,
-            binding.navSearchCard,
-            binding.navLibraryCard,
-            binding.navProfileCard
-        )
-        val navIcons = listOf(
-            binding.ivNavHome,
-            binding.ivNavSearch,
-            binding.ivNavLibrary,
-            binding.ivNavProfile
-        )
+        val navCards = listOf(binding.navHomeCard, binding.navSearchCard, binding.navLibraryCard, binding.navProfileCard)
+        val navIcons = listOf(binding.ivNavHome, binding.ivNavSearch, binding.ivNavLibrary, binding.ivNavProfile)
 
         navCards.forEachIndexed { i, card ->
             val active = i == index
@@ -223,6 +234,7 @@ class MainActivity : AppCompatActivity() {
                 binding.homeHeaderGroup.visibility = View.VISIBLE
                 binding.searchBoxCard.visibility = View.GONE
                 binding.tvSectionTitle.text = "Top daily playlists"
+                adapter.submit(viewModel.currentResults)
             }
             1 -> {
                 binding.contentMain.visibility = View.VISIBLE
@@ -234,15 +246,25 @@ class MainActivity : AppCompatActivity() {
             2 -> {
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
-                binding.homeHeaderGroup.visibility = View.GONE
+                binding.homeHeaderGroup.visibility = View.VISIBLE
+                binding.cardDiscover.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.GONE
-                val q = PlayerManager.queue()
-                if (q.isNotEmpty()) adapter.submit(q)
+
+                val best = PlayerManager.getSavedSongs("best_song_playlist")
+                val liked = PlayerManager.getSavedSongs("liked_songs")
+                val combined = (best + liked).distinctBy { it.id }
+                binding.tvSectionTitle.text = "Pustaka · Best Song & Disukai (${combined.size} lagu)"
+                if (combined.isNotEmpty()) {
+                    adapter.submit(combined)
+                } else {
+                    adapter.submit(PlayerManager.queue().ifEmpty { viewModel.currentResults })
+                }
             }
             3 -> {
                 binding.contentMain.visibility = View.GONE
                 binding.profileContainer.visibility = View.VISIBLE
             }
         }
+        if (index == 0) binding.cardDiscover.visibility = View.VISIBLE
     }
 }
