@@ -2,54 +2,45 @@
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#25123E"
-    android:gravity="center_horizontal"
+    android:background="#161124"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:paddingHorizontal="24dp"
+    android:paddingTop="16dp"
+    android:paddingBottom="16dp">
 
-    <!-- Top Header: Close Button + "Now Playing" + Like Button -->
+    <!-- Header Atas: Back + Sumber Lirik + Tombol Tambah Playlist & Like -->
     <RelativeLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp">
+        android:layout_height="wrap_content">
 
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            app:cardBackgroundColor="#1A1128"
-            app:cardCornerRadius="21dp"
-            app:cardElevation="0dp"
-            app:strokeWidth="0dp">
-
-            <ImageButton
-                android:id="@+id/btn_back"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
-                android:rotation="90"
-                android:src="@android:drawable/ic_media_play"
-                app:tint="#FFFFFF" />
-        </com.google.android.material.card.MaterialCardView>
+        <ImageButton
+            android:id="@+id/btn_back"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:rotation="90"
+            android:src="@android:drawable/ic_media_play"
+            app:tint="#FFFFFF" />
 
         <TextView
+            android:id="@+id/tv_header_mode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_centerInParent="true"
-            android:text="Now Playing"
+            android:text="Lirik dari BiniLyrics ⌄"
             android:textColor="#B3FFFFFF"
-            android:textSize="15sp" />
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/btn_like_card"
-            android:layout_width="42dp"
-            android:layout_height="42dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_alignParentEnd="true"
-            app:cardBackgroundColor="#1A1128"
-            app:cardCornerRadius="21dp"
+            app:cardBackgroundColor="#241D35"
+            app:cardCornerRadius="20dp"
             app:cardElevation="0dp"
             app:strokeWidth="0dp">
 
@@ -60,84 +51,173 @@
                 android:layout_gravity="center"
                 android:text="♡"
                 android:textColor="#FFFFFF"
-                android:textSize="19sp" />
+                android:textSize="18sp" />
         </com.google.android.material.card.MaterialCardView>
     </RelativeLayout>
 
-    <!-- Circular Album Cover (280dp Circle) -->
-    <com.google.android.material.card.MaterialCardView
-        android:layout_width="280dp"
-        android:layout_height="280dp"
-        android:layout_marginTop="44dp"
-        app:cardBackgroundColor="#1A1128"
-        app:cardCornerRadius="140dp"
-        app:cardElevation="8dp"
-        app:strokeWidth="0dp">
+    <!-- AREA TENGAH: Bisa beralih antara Cover Bulat atau Lirik Besar (Contoh 1) -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1">
 
-        <ImageView
-            android:id="@+id/iv_cover"
+        <!-- Tampilan 1: Lirik Lagu Besar Sinkron (Seperti Contoh 1) -->
+        <ScrollView
+            android:id="@+id/lyrics_scroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:contentDescription="@null"
-            android:scaleType="centerCrop"
-            android:src="@android:drawable/ic_menu_gallery" />
-    </com.google.android.material.card.MaterialCardView>
+            android:scrollbars="none"
+            android:visibility="visible">
 
-    <!-- Centered Song Title & Artist -->
-    <TextView
-        android:id="@+id/tv_title"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="24dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="• • •"
+                    android:textColor="#66FFFFFF"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_lyric_active"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:lineSpacingExtra="4dp"
+                    android:text="Perjalanan melintasi kota ini"
+                    android:textColor="#FFFFFF"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_lyric_upcoming"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:lineSpacingExtra="6dp"
+                    android:text="Memuat lirik sinkron..."
+                    android:textColor="#756E85"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- Tampilan 2: Cover Bulat Besar (Muncul jika tombol lirik dinonaktifkan) -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cover_circle_card"
+            android:layout_width="250dp"
+            android:layout_height="250dp"
+            android:layout_gravity="center"
+            android:visibility="gone"
+            app:cardBackgroundColor="#241D35"
+            app:cardCornerRadius="125dp"
+            app:cardElevation="8dp"
+            app:strokeWidth="0dp">
+
+            <ImageView
+                android:id="@+id/iv_cover"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="centerCrop"
+                android:src="@android:drawable/ic_menu_gallery" />
+        </com.google.android.material.card.MaterialCardView>
+    </FrameLayout>
+
+    <!-- MINI INFO BAR DI ATAS SEEKBAR (Thumbnail Kecil + Judul + Artis + Tombol +Playlist) -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="36dp"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="1"
-        android:textColor="#FFFFFF"
-        android:textSize="22sp"
-        android:textStyle="bold"
-        tools:text="Wish You Were Here" />
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-    <TextView
-        android:id="@+id/tv_artist"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="1"
-        android:textColor="#9A93A8"
-        android:textSize="15sp"
-        tools:text="The.madpix.project" />
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            app:cardBackgroundColor="#241D35"
+            app:cardCornerRadius="12dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="0dp">
+
+            <ImageView
+                android:id="@+id/iv_mini_thumb"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="centerCrop"
+                android:src="@android:drawable/ic_menu_gallery" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Judul Lagu"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Nama Artis"
+                android:textColor="#9A93A8"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/btn_add_playlist"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:gravity="center"
+            android:text="＋"
+            android:textColor="#D8F54A"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/tv_loading"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="@string/loading_stream"
+        android:layout_marginTop="4dp"
+        android:text="Memuat stream audio..."
         android:textColor="#D8F54A"
-        android:textSize="12sp"
+        android:textSize="11sp"
         android:visibility="gone" />
 
-    <Space
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
-
-    <!-- Lime SeekBar + Timestamps -->
+    <!-- SEEKBAR + BADGE "Opus · 147 kbps" DI TENGAH -->
     <SeekBar
         android:id="@+id/seek_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
         android:max="100"
-        android:progressBackgroundTint="#4DFFFFFF"
+        android:progressBackgroundTint="#33FFFFFF"
         android:progressTint="#D8F54A"
         android:thumbTint="#D8F54A" />
 
     <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="12dp">
+        android:paddingHorizontal="8dp">
 
         <TextView
             android:id="@+id/tv_current"
@@ -145,7 +225,27 @@
             android:layout_height="wrap_content"
             android:text="0:00"
             android:textColor="#9A93A8"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="wrap_content"
+            android:layout_height="20dp"
+            android:layout_centerInParent="true"
+            app:cardBackgroundColor="#241D35"
+            app:cardCornerRadius="10dp"
+            app:cardElevation="0dp"
+            app:strokeColor="#33FFFFFF"
+            app:strokeWidth="1dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Opus · 147 kbps"
+                android:textColor="#B3FFFFFF"
+                android:textSize="10sp" />
+        </com.google.android.material.card.MaterialCardView>
 
         <TextView
             android:id="@+id/tv_total"
@@ -154,28 +254,27 @@
             android:layout_alignParentEnd="true"
             android:text="0:00"
             android:textColor="#9A93A8"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
     </RelativeLayout>
 
-    <!-- Bottom Controls: Shuffle | Prev | Lime Play/Pause Circle | Next | Repeat -->
+    <!-- TOMBOL PLAYBACK UTAMA -->
     <LinearLayout
         android:id="@+id/controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:layout_marginBottom="20dp"
+        android:layout_marginTop="14dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/btn_shuffle"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="🔀"
             android:textColor="#FFFFFF"
-            android:textSize="18sp" />
+            android:textSize="17sp" />
 
         <ImageButton
             android:id="@+id/btn_prev"
@@ -183,15 +282,14 @@
             android:layout_height="48dp"
             android:layout_weight="1"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@null"
             android:src="@android:drawable/ic_media_previous"
             app:tint="#FFFFFF" />
 
         <com.google.android.material.card.MaterialCardView
-            android:layout_width="72dp"
-            android:layout_height="72dp"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
             app:cardBackgroundColor="#D8F54A"
-            app:cardCornerRadius="36dp"
+            app:cardCornerRadius="34dp"
             app:cardElevation="0dp"
             app:strokeWidth="0dp">
 
@@ -200,9 +298,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
                 android:src="@android:drawable/ic_media_pause"
-                app:tint="#000000" />
+                app:tint="#0E0B16" />
         </com.google.android.material.card.MaterialCardView>
 
         <ImageButton
@@ -211,19 +308,65 @@
             android:layout_height="48dp"
             android:layout_weight="1"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@null"
             android:src="@android:drawable/ic_media_next"
             app:tint="#FFFFFF" />
 
         <TextView
             android:id="@+id/btn_repeat"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="🔁"
             android:textColor="#FFFFFF"
-            android:textSize="18sp" />
+            android:textSize="17sp" />
+    </LinearLayout>
+
+    <!-- BAR AKSI BAWAH (Toggle Lirik 💬 | Antrean ☰ | Tambah ke Best Song ＋ | Sleep Mode 🌙) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/btn_toggle_lyrics"
+            android:layout_width="42dp"
+            android:layout_height="36dp"
+            app:cardBackgroundColor="#33D8F54A"
+            app:cardCornerRadius="10dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="0dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:text="💬"
+                android:textSize="15sp" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btn_save_best"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="☰  Simpan ke Best Song"
+            android:textColor="#D8F54A"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btn_switch_cover"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="💿 Cover"
+            android:textColor="#B3FFFFFF"
+            android:textSize="12sp" />
     </LinearLayout>
 
 </LinearLayout>
