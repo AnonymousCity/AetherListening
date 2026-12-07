@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -30,6 +31,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import kotlin.math.abs
 
 object PlayerManager {
 
@@ -50,11 +52,14 @@ object PlayerManager {
     val positionMs = MutableLiveData(0L)
     val durationMs = MutableLiveData(0L)
     val currentLyrics = MutableLiveData<List<Pair<Long, String>>>(emptyList())
+    val lyricsOffsetMs = MutableLiveData(0L)
+    val sleepTimerMinutes = MutableLiveData(0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var resolveJob: Job? = null
     private var lyricsJob: Job? = null
     private var positionTicker: Job? = null
+    private var sleepTimerJob: Job? = null
 
     fun init(context: Context) {
         if (::player.isInitialized) return
@@ -169,6 +174,7 @@ object PlayerManager {
         currentSong.value = song
         durationMs.value = song.durationMs.toLong().coerceAtLeast(0L)
         positionMs.value = 0L
+        lyricsOffsetMs.value = 0L
         loadLyricsFor(song)
 
         val needsYt = YoutubeMusicSource.needsResolution(song)
@@ -199,11 +205,15 @@ object PlayerManager {
         }
     }
 
+    fun adjustLyricsOffset(deltaMs: Long) {
+        lyricsOffsetMs.value = (lyricsOffsetMs.value ?: 0L) + deltaMs
+    }
+
     private fun loadLyricsFor(song: Song) {
         lyricsJob?.cancel()
-        currentLyrics.value = listOf(0L to "Mencari lirik lagu...")
+        currentLyrics.value = listOf(0L to "Mencari lirik sinkron...")
         lyricsJob = scope.launch {
-            val lines = withContext(Dispatchers.IO) { fetchLrclib(song.title, song.artist) }
+            val lines = withContext(Dispatchers.IO) { fetchLrclib(song) }
             currentLyrics.value = if (lines.isNotEmpty()) lines else listOf(
                 0L to song.title,
                 3000L to "Oleh ${song.artist}",
@@ -212,26 +222,41 @@ object PlayerManager {
         }
     }
 
-    private fun fetchLrclib(title: String, artist: String): List<Pair<Long, String>> = runCatching {
-        val cleanTitle = title
-            .replace(Regex("\\(.*?\\)|\\[.*?\\]|Official|Music|Video|Lyrics|Audio|MV|HD|4K", RegexOption.IGNORE_CASE), "")
+    private fun fetchLrclib(song: Song): List<Pair<Long, String>> = runCatching {
+        val cleanTitle = song.title
+            .replace(Regex("\\(.*?\\)|\\[.*?\\]|Official|Music|Video|Lyrics|Audio|MV|HD|4K|Visualizer", RegexOption.IGNORE_CASE), "")
             .replace("-", " ")
             .trim()
-        val q = URLEncoder.encode(cleanTitle, "UTF-8")
-        val req = Request.Builder().url("https://lrclib.net/api/search?q=$q").header("User-Agent", "AetherListening/1.0").build()
+        val q = URLEncoder.encode("$cleanTitle ${song.artist}", "UTF-8")
+        val req = Request.Builder().url("https://lrclib.net/api/search?q=$q").header("User-Agent", "AetherListening/2.1").build()
         http.newCall(req).execute().use { resp ->
             val arr = JSONArray(resp.body?.string().orEmpty())
             if (arr.length() == 0) return emptyList()
 
-            // Pilih hasil yang memiliki syncedLyrics terlebih dahulu
-            var chosen = arr.getJSONObject(0)
+            val targetSec = (song.durationMs / 1000).coerceAtLeast(180)
+            var bestObj: JSONObject? = null
+            var bestDiff = Int.MAX_VALUE
+
+            // Pilih lirik sinkron yang durasinya paling mendekati durasi video lagu ini
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                if (obj.optString("syncedLyrics").isNotBlank()) {
-                    chosen = obj
-                    break
+                val synced = obj.optString("syncedLyrics", "")
+                if (synced.isNotBlank()) {
+                    val dur = obj.optDouble("duration", targetSec.toDouble()).toInt()
+                    val diff = abs(dur - targetSec)
+                    if (diff < bestDiff) {
+                        bestDiff = diff
+                        bestObj = obj
+                    }
                 }
             }
+            val chosen = bestObj ?: arr.getJSONObject(0)
+            val lrcDurMs = (chosen.optDouble("duration", targetSec.toDouble()) * 1000.0).toLong()
+            val songDurMs = song.durationMs.toLong()
+            // Jika video MV lebih panjang >4 detik dari lagu album, tambahkan kompensasi intro otomatis
+            val autoIntroDelay = if (songDurMs > lrcDurMs + 4000L && lrcDurMs > 0L) {
+                (songDurMs - lrcDurMs).coerceAtMost(25_000L)
+            } else 1400L // Kompensasi buffer awal ExoPlayer agar lirik tidak mendahului penyanyi
 
             val synced = chosen.optString("syncedLyrics", "")
             if (synced.isNotBlank()) {
@@ -244,15 +269,94 @@ object PlayerManager {
                     val sec = (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 1000.0
                     val text = m.groupValues[3].trim()
                     if (text.isNotBlank()) {
-                        parsed.add((min * 60_000L + sec.toLong()) to text)
+                        val stamp = (min * 60_000L + sec.toLong()) + autoIntroDelay
+                        parsed.add(stamp to text)
                     }
                 }
                 if (parsed.size > 1) return parsed
             }
-            val plain = chosen.optString("plainLyrics", "")
-            plain.lines().filter { it.isNotBlank() }.mapIndexed { idx, s -> (idx * 3500L) to s }
+
+            // Jika hanya ada plainLyrics, bagi rata mengikuti total durasi lagu agar tidak lari cepat
+            val plainLines = chosen.optString("plainLyrics", "").lines().map { it.trim() }.filter { it.isNotBlank() }
+            if (plainLines.isEmpty()) return emptyList()
+            val totalMs = song.durationMs.toLong().coerceAtLeast(180_000L)
+            val stepMs = ((totalMs - 15_000L) / plainLines.size.coerceAtLeast(1)).coerceIn(4200L, 7500L)
+            plainLines.mapIndexed { idx, s -> (8000L + idx * stepMs) to s }
         }
     }.getOrDefault(emptyList())
+
+    // ── Sleep Timer (Dipindah ke Player) ──
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerMinutes.value = minutes
+        if (minutes <= 0) return
+        sleepTimerJob = scope.launch {
+            var remaining = minutes
+            while (remaining > 0) {
+                delay(60_000L)
+                remaining--
+                sleepTimerMinutes.value = remaining
+            }
+            if (player.isPlaying) player.pause()
+            appContext?.let {
+                Toast.makeText(it, "Sleep Timer selesai, musik dihentikan 🌙", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // ── Sistem Custom Playlist (Buat Playlist Nama Bebas + Simpan Lagu) ──
+    fun getPlaylistNames(): List<String> {
+        val prefs = appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)
+        val raw = prefs?.getString("custom_playlist_names", null)
+        if (raw.isNullOrBlank()) {
+            val defaults = listOf("Best Song", "Chill Vibes")
+            savePlaylistNames(defaults)
+            return defaults
+        }
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.getOrDefault(listOf("Best Song"))
+    }
+
+    private fun savePlaylistNames(names: List<String>) {
+        val arr = JSONArray()
+        names.distinct().forEach { arr.put(it) }
+        appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)
+            ?.edit()?.putString("custom_playlist_names", arr.toString())?.apply()
+    }
+
+    fun createCustomPlaylist(name: String): Boolean {
+        val clean = name.trim()
+        if (clean.isBlank()) return false
+        val current = getPlaylistNames().toMutableList()
+        if (current.none { it.equals(clean, ignoreCase = true) }) {
+            current.add(0, clean)
+            savePlaylistNames(current)
+            return true
+        }
+        return false
+    }
+
+    fun addSongToNamedPlaylist(playlistName: String, song: Song) {
+        createCustomPlaylist(playlistName)
+        val key = "playlist_${playlistName.trim().lowercase()}"
+        val list = getSavedSongs(key).toMutableList()
+        if (list.none { it.id == song.id }) {
+            list.add(0, song)
+            saveSongs(key, list)
+        }
+        if (playlistName.equals("Best Song", ignoreCase = true)) {
+            addToPlaylist(song)
+        }
+    }
+
+    fun getSongsInPlaylist(playlistName: String): List<Song> {
+        val key = "playlist_${playlistName.trim().lowercase()}"
+        val items = getSavedSongs(key)
+        if (items.isNotEmpty()) return items
+        return if (playlistName.equals("Best Song", ignoreCase = true)) getSavedSongs("best_song_playlist") else emptyList()
+    }
 
     fun toggleLike(song: Song): Boolean {
         val list = getSavedSongs("liked_songs").toMutableList()
@@ -308,7 +412,7 @@ object PlayerManager {
         positionTicker = scope.launch {
             while (true) {
                 positionMs.value = player.currentPosition.coerceAtLeast(0L)
-                kotlinx.coroutines.delay(300)
+                delay(250)
             }
         }
     }
