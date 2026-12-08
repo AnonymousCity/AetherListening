@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -42,6 +44,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -88,7 +91,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         bindUserInfo()
-        // Sinkronisasi & pulihkan playlist milik akun yang sedang login (dari penyimpanan per-akun & Cloud Firestore)
         PlayerManager.syncUserLibrary {
             if (currentTabIndex == 2) selectTab(2)
         }
@@ -158,11 +160,9 @@ class MainActivity : AppCompatActivity() {
         binding.navProfileCard.setOnClickListener { selectTab(3) }
 
         binding.btnLogout.setOnClickListener {
-            // Pastikan semua playlist dicadangkan ke Cloud & disk sebelum keluar akun
             PlayerManager.pushLibraryToCloud()
             PlayerManager.stop()
             runCatching { FirebaseAuth.getInstance().signOut() }
-            // Hanya hapus status sesi login, JANGAN hapus data playlist atau preferensi akun
             listOf("music_app_session", "session_prefs", "session").forEach {
                 getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().apply()
             }
@@ -189,6 +189,15 @@ class MainActivity : AppCompatActivity() {
                 viewModel.loading.collect { loading ->
                     binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
                 }
+            }
+        }
+
+        PlayerManager.libraryUpdated.observe(this) {
+            if (currentTabIndex == 2) selectTab(2)
+        }
+        PlayerManager.recentHistory.observe(this) { history ->
+            if (currentTabIndex == 0 && currentChipIndex == 0 && history.isNotEmpty() && realtimeTopDaily.isEmpty()) {
+                adapter.submit(history)
             }
         }
 
@@ -264,7 +273,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
     private fun applyAppTheme(themeIndex: Int) {
         val themes = arrayOf(
             "Tema Gelap Aether · Aksen Neon Lime",
@@ -461,11 +469,13 @@ class MainActivity : AppCompatActivity() {
             suggestionsBox.addView(row)
         }
     }
+
     private fun showPlaylistManagerDialog() {
         val playlists = PlayerManager.getPlaylistNames()
         val likedCount = PlayerManager.getSavedSongs("liked_songs").size
         val items = mutableListOf(
             "＋  Buat Playlist Baru...",
+            "✎  Kelola Playlist & Riwayat Putar",
             "♥  Koleksi Disukai ($likedCount lagu)"
         )
         playlists.forEach { name ->
@@ -476,9 +486,10 @@ class MainActivity : AppCompatActivity() {
         showModernDialog("Pustaka & Playlist Kamu", items.toTypedArray()) { which ->
             when (which) {
                 0 -> showCreatePlaylistFromMainDialog()
-                1 -> showLikedCollection()
+                1 -> showManagePlaylistsActions()
+                2 -> showLikedCollection()
                 else -> {
-                    val chosen = playlists[which - 2]
+                    val chosen = playlists[which - 3]
                     activePlaylistName = chosen
                     openNamedPlaylist(chosen)
                 }
@@ -486,6 +497,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showManagePlaylistsActions() {
+        val names = PlayerManager.getPlaylistNames()
+        val actions = arrayOf(
+            "✎  Ganti Nama Playlist \"$activePlaylistName\"",
+            "◈  Gabungkan Playlist Lain ke \"$activePlaylistName\"",
+            "✕  Hapus Lagu Terakhir di \"$activePlaylistName\"",
+            "↻  Lihat Riwayat Putar Terakhir"
+        )
+        showModernDialog("Kelola Playlist & Riwayat", actions) { which ->
+            when (which) {
+                0 -> {
+                    val input = EditText(this).apply {
+                        setText(activePlaylistName)
+                        setTextColor(Color.WHITE)
+                        setPadding(48, 36, 48, 36)
+                    }
+                    val dlg = AlertDialog.Builder(this)
+                        .setTitle("Ganti Nama Playlist")
+                        .setView(input)
+                        .setPositiveButton("Simpan") { _, _ ->
+                            val newName = input.text.toString().trim()
+                            if (PlayerManager.renameCustomPlaylist(activePlaylistName, newName)) {
+                                activePlaylistName = newName
+                                openNamedPlaylist(newName)
+                                Toast.makeText(this, "Nama playlist diperbarui", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("Batal", null)
+                        .create()
+                    styleDialogWindow(dlg)
+                    dlg.show()
+                }
+                1 -> {
+                    val others = names.filterNot { it.equals(activePlaylistName, ignoreCase = true) }
+                    if (others.isEmpty()) {
+                        Toast.makeText(this, "Buat playlist lain dulu untuk digabung", Toast.LENGTH_SHORT).show()
+                    } else {
+                        showModernDialog("Gabungkan ke \"$activePlaylistName\"", others.toTypedArray()) { idx ->
+                            PlayerManager.mergePlaylists(others[idx], activePlaylistName)
+                            openNamedPlaylist(activePlaylistName)
+                            Toast.makeText(this, "Playlist digabungkan!", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                2 -> {
+                    val list = PlayerManager.getSongsInPlaylist(activePlaylistName)
+                    if (list.isNotEmpty()) {
+                        PlayerManager.removeSongFromNamedPlaylist(activePlaylistName, list.first().id)
+                        openNamedPlaylist(activePlaylistName)
+                        Toast.makeText(this, "Lagu dihapus dari $activePlaylistName", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                3 -> {
+                    selectTab(0)
+                    val recent = PlayerManager.recentHistory.value.orEmpty()
+                    binding.tvSectionTitle.text = "↻ Riwayat Putar Terakhir (${recent.size} lagu)"
+                    adapter.submit(recent)
+                }
+            }
+        }
+    }
     private fun showCreatePlaylistFromMainDialog() {
         val input = EditText(this).apply {
             hint = "Masukkan nama playlist baru..."
@@ -587,6 +659,7 @@ class MainActivity : AppCompatActivity() {
         binding.setBackup.setOnClickListener {
             val count = PlayerManager.getPlaylistNames().size
             val likedCount = PlayerManager.getSavedSongs("liked_songs").size
+            PlayerManager.pushLibraryToCloud()
             binding.tvBackupSub.text = "Tercadangkan ($count Playlist, $likedCount Disukai)"
             Toast.makeText(this, "Semua playlist berhasil dicadangkan!", Toast.LENGTH_SHORT).show()
         }
@@ -597,9 +670,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.setPlayback.setOnClickListener {
-            val qualities = arrayOf("◉  Hi-Res Audio (Opus · 160 kbps)", "◉  Kualitas Tinggi (AAC · 147 kbps)", "◉  Hemat Data (64 kbps)")
-            showModernDialog("Kualitas Streaming Audio", qualities) { i ->
-                binding.tvPlaybackSub.text = qualities[i].removePrefix("◉  ")
+            val cfLabel = if (PlayerManager.isCrossfadeEnabled()) "ON" else "OFF"
+            val qualities = arrayOf(
+                "◉  Audio Streaming (Opus · 160 kbps)",
+                "◈  Toggle Crossfade Halus (Saat ini: $cfLabel)",
+                "↻  Riwayat Putar Terakhir & Kelola Playlist"
+            )
+            showModernDialog("Pemutaran & Kualitas Audio", qualities) { i ->
+                when (i) {
+                    0 -> binding.tvPlaybackSub.text = qualities[0].removePrefix("◉  ")
+                    1 -> {
+                        val nextState = !PlayerManager.isCrossfadeEnabled()
+                        PlayerManager.setCrossfadeEnabled(nextState)
+                        Toast.makeText(this, "Crossfade ${if (nextState) "diaktifkan" else "dimatikan"}", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> showManagePlaylistsActions()
+                }
             }
         }
         binding.setAppearance.setOnClickListener {
@@ -620,7 +706,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.setDynamicIsland.setOnClickListener {
-            Toast.makeText(this, "Pemutaran Latar Belakang & Control Center Aktif!", Toast.LENGTH_SHORT).show()
+            showModernWrappedSheet()
         }
         binding.setDataCache.setOnClickListener {
             runCatching { Glide.get(this).clearMemory() }
@@ -629,13 +715,205 @@ class MainActivity : AppCompatActivity() {
         }
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
-                .setTitle("AetherListening v2.2")
-                .setMessage("Pemutar Musik Hi-Res dengan Real-Time Discover Weekly, Tema Dinamis Modern, Live Search Suggestions, dan Smart Synced Lyrics.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setTitle("AetherListening v2.3")
+                .setMessage("Pemutar musik dengan Real-Time Discover Weekly, tema dinamis, Live Search Suggestions, dan Smart Synced Lyrics.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
             dialog.show()
         }
+    }
+
+    private fun showModernWrappedSheet() {
+        var yearlyMode = false
+        val months = PlayerManager.getAvailableMonths()
+        val years = PlayerManager.getAvailableYears()
+        var selectedMonth = months.first()
+        var selectedYear = years.first()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 40, 40, 40)
+        }
+
+        container.addView(TextView(this).apply {
+            text = "◈ AETHER WRAPPED · PERSONAL RECAP"
+            setTextColor(colorAccent)
+            textSize = 11f
+            letterSpacing = 0.08f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+
+        container.addView(TextView(this).apply {
+            text = "Suara & Vibe Kamu"
+            setTextColor(Color.WHITE)
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 6, 0, 16)
+        })
+
+        val switcherRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 20)
+        }
+        val btnMonthly = TextView(this).apply {
+            text = "◈ PERBULAN"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(32, 18, 32, 18)
+        }
+        val btnYearly = TextView(this).apply {
+            text = "✦ PERTAHUN"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(32, 18, 32, 18)
+        }
+        val periodSelectorTv = TextView(this).apply {
+            textSize = 12f
+            setTextColor(colorAccent)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        switcherRow.addView(btnMonthly)
+        switcherRow.addView(btnYearly)
+        switcherRow.addView(periodSelectorTv)
+        container.addView(switcherRow)
+
+        val bodyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(bodyBox)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(container)
+            .setPositiveButton("Tutup", null)
+            .create()
+
+        fun refreshWrappedView() {
+            val key = if (yearlyMode) selectedYear else selectedMonth
+            val summary = PlayerManager.buildWrappedSummary(yearlyMode, key)
+            periodSelectorTv.text = "PERIODE: $key ⌄"
+
+            val activeBg = GradientDrawable().apply {
+                cornerRadius = 32f
+                setColor(colorAccent)
+            }
+            val inactiveBg = GradientDrawable().apply {
+                cornerRadius = 32f
+                setColor(colorBg)
+                setStroke(2, colorStroke)
+            }
+            btnMonthly.background = if (!yearlyMode) activeBg else inactiveBg
+            btnMonthly.setTextColor(if (!yearlyMode) Color.BLACK else Color.WHITE)
+            btnYearly.background = if (yearlyMode) activeBg else inactiveBg
+            btnYearly.setTextColor(if (yearlyMode) Color.BLACK else Color.WHITE)
+
+            bodyBox.removeAllViews()
+
+            val statCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = 36f
+                    setColor(colorBg)
+                    setStroke(2, colorAccent)
+                }
+                setPadding(32, 28, 32, 28)
+            }
+            statCard.addView(TextView(this).apply {
+                text = "TOP GENRE: ${summary.topGenre.uppercase(Locale.ROOT)}"
+                setTextColor(colorAccent)
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            statCard.addView(TextView(this).apply {
+                text = "${summary.totalMinutes} Menit Didengar  ·  ${summary.totalPlays}x Pemutaran"
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setPadding(0, 8, 0, 0)
+            })
+            bodyBox.addView(statCard)
+
+            bodyBox.addView(TextView(this).apply {
+                text = "◈ GENRE YANG SERING KAMU DENGARKAN"
+                setTextColor(colorAccent)
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(4, 24, 0, 10)
+            })
+
+            if (summary.genreBreakdown.isEmpty()) {
+                bodyBox.addView(TextView(this).apply {
+                    text = "Putar beberapa lagu dulu untuk melihat analisis genre kamu."
+                    setTextColor(colorMuted)
+                    textSize = 13f
+                })
+            } else {
+                summary.genreBreakdown.forEach { (genreName, pct) ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(4, 8, 4, 8)
+                    }
+                    row.addView(TextView(this).apply {
+                        text = "▪  $genreName"
+                        setTextColor(Color.WHITE)
+                        textSize = 13.5f
+                        typeface = Typeface.DEFAULT_BOLD
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    row.addView(TextView(this).apply {
+                        text = "$pct%"
+                        setTextColor(colorAccent)
+                        textSize = 13.5f
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    bodyBox.addView(row)
+                }
+            }
+
+            bodyBox.addView(TextView(this).apply {
+                text = "✦ LAGU PALING SERING DIPUTAR"
+                setTextColor(colorAccent)
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(4, 22, 0, 10)
+            })
+
+            if (summary.topSongs.isEmpty()) {
+                bodyBox.addView(TextView(this).apply {
+                    text = "Belum ada riwayat lagu untuk periode $key."
+                    setTextColor(colorMuted)
+                    textSize = 13f
+                })
+            } else {
+                summary.topSongs.forEachIndexed { idx, (song, plays) ->
+                    bodyBox.addView(TextView(this).apply {
+                        text = "#${idx + 1}  ${song.title} — ${song.artist} (${plays}x)"
+                        setTextColor(Color.WHITE)
+                        textSize = 13f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(8, 12, 8, 12)
+                        setOnClickListener {
+                            dialog.dismiss()
+                            PlayerManager.play(summary.topSongs.map { it.first }, idx)
+                        }
+                    })
+                }
+            }
+        }
+
+        btnMonthly.setOnClickListener { yearlyMode = false; refreshWrappedView() }
+        btnYearly.setOnClickListener { yearlyMode = true; refreshWrappedView() }
+        periodSelectorTv.setOnClickListener {
+            val pool = if (yearlyMode) years else months
+            showModernDialog("Pilih Periode Wrapped", pool.toTypedArray()) { i ->
+                if (yearlyMode) selectedYear = pool[i] else selectedMonth = pool[i]
+                refreshWrappedView()
+            }
+        }
+
+        refreshWrappedView()
+        styleDialogWindow(dialog)
+        dialog.show()
     }
 
     private fun showLikedCollection() {
@@ -735,3 +1013,5 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
+                
