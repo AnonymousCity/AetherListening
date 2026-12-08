@@ -7,7 +7,10 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
@@ -57,8 +60,9 @@ class PlayerActivity : AppCompatActivity() {
         val openPlaylistPicker = View.OnClickListener { showAddToPlaylistDialog() }
         binding.btnAddPlaylist.setOnClickListener(openPlaylistPicker)
         binding.btnAddPlaylistCard.setOnClickListener(openPlaylistPicker)
-        binding.btnSaveBest.setOnClickListener(openPlaylistPicker)
 
+        // Tombol ◈ PLAYLIST membuka menu Queue Sheet, Kelola Playlist & Simpan Offline
+        binding.btnSaveBest.setOnClickListener { showQueueAndLibrarySheet() }
         binding.btnSleepTimer.setOnClickListener { showSleepTimerDialog() }
         binding.tvHeaderMode.setOnClickListener { showLyricsSyncAdjustDialog() }
 
@@ -97,7 +101,7 @@ class PlayerActivity : AppCompatActivity() {
         PlayerManager.currentSong.observe(this) { song ->
             if (song == null) { finish(); return@observe }
             binding.tvTitle.text = song.title
-            binding.tvArtist.text = song.artist
+            binding.tvArtist.text = if (PlayerManager.isOfflineCached(song)) "${song.artist} · OFFLINE" else song.artist
             updateLikeIcon(PlayerManager.isLiked(song))
             Glide.with(this).load(song.coverUrl).into(binding.ivCover)
             Glide.with(this).load(song.coverUrl).into(binding.ivMiniThumb)
@@ -110,7 +114,24 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         PlayerManager.isLoadingStream.observe(this) { loading ->
-            binding.tvLoading.visibility = if (loading) View.VISIBLE else View.GONE
+            if (loading) {
+                binding.tvLoading.visibility = View.VISIBLE
+                binding.tvLoading.text = "◈ Memuat stream audio..."
+                binding.tvLoading.setTextColor(colorAccent)
+            } else if (PlayerManager.lastErrorMessage.value == null) {
+                binding.tvLoading.visibility = View.GONE
+            }
+        }
+
+        PlayerManager.lastErrorMessage.observe(this) { err ->
+            if (!err.isNullOrBlank()) {
+                binding.tvLoading.visibility = View.VISIBLE
+                binding.tvLoading.text = "◈ $err · KETUK COBA ULANG"
+                binding.tvLoading.setTextColor(Color.parseColor("#FF6B8B"))
+                binding.tvLoading.setOnClickListener { PlayerManager.retryCurrentPlayback() }
+            } else {
+                binding.tvLoading.setOnClickListener(null)
+            }
         }
 
         PlayerManager.durationMs.observe(this) { dur ->
@@ -134,6 +155,133 @@ class PlayerActivity : AppCompatActivity() {
             }
             updateLyricsDisplay(pos)
         }
+    }
+
+    private fun showQueueAndLibrarySheet() {
+        val song = PlayerManager.currentSong.value ?: return
+        val cached = PlayerManager.isOfflineCached(song)
+        val queue = PlayerManager.queue()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 32, 36, 24)
+        }
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 20)
+        }
+        val btnOffline = TextView(this).apply {
+            text = if (cached) "◈ Tersimpan Offline" else "＋ Simpan Offline"
+            setTextColor(colorAccent)
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(24, 14, 24, 14)
+            background = GradientDrawable().apply {
+                cornerRadius = 28f
+                setColor(colorBg)
+                setStroke(2, colorAccent)
+            }
+            setOnClickListener {
+                if (!cached) {
+                    Toast.makeText(this@PlayerActivity, "Mengunduh ke cache offline...", Toast.LENGTH_SHORT).show()
+                    PlayerManager.saveOfflineSong(song) { ok ->
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            if (ok) "Lagu siap diputar offline!" else "Gagal mengunduh offline",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    PlayerManager.removeOfflineSong(song)
+                    Toast.makeText(this@PlayerActivity, "Cache offline dihapus", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        val btnRetry = TextView(this).apply {
+            text = "↻ Coba Ulang"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(24, 14, 24, 14)
+            setOnClickListener { PlayerManager.retryCurrentPlayback() }
+        }
+        actionRow.addView(btnOffline)
+        actionRow.addView(btnRetry)
+        root.addView(actionRow)
+
+        root.addView(TextView(this).apply {
+            text = "◈ ANTREAN AKTIF (${queue.size} LAGU)"
+            setTextColor(colorAccent)
+            textSize = 11f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(4, 4, 0, 10)
+        })
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 520)
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Antrean & Kontrol Lagu")
+            .setView(root)
+            .setPositiveButton("Tutup", null)
+            .create()
+
+        queue.forEachIndexed { idx, qSong ->
+            val isNow = qSong.id == song.id
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(8, 14, 8, 14)
+            }
+            val titleTv = TextView(this).apply {
+                text = "${if (isNow) "▶ " else "${idx + 1}. "}${qSong.title} — ${qSong.artist}"
+                setTextColor(if (isNow) colorAccent else Color.WHITE)
+                textSize = 13f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    dialog.dismiss()
+                    PlayerManager.playFromQueueAt(idx)
+                }
+            }
+            val upBtn = TextView(this).apply {
+                text = "↑"
+                setTextColor(colorAccent)
+                textSize = 15f
+                setPadding(18, 0, 12, 0)
+                setOnClickListener {
+                    if (idx > 0) {
+                        PlayerManager.moveQueueItem(idx, idx - 1)
+                        dialog.dismiss()
+                        showQueueAndLibrarySheet()
+                    }
+                }
+            }
+            val delBtn = TextView(this).apply {
+                text = "✕"
+                setTextColor(Color.parseColor("#FF6B8B"))
+                textSize = 14f
+                setPadding(12, 0, 4, 0)
+                setOnClickListener {
+                    PlayerManager.removeQueueItem(idx)
+                    dialog.dismiss()
+                    showQueueAndLibrarySheet()
+                }
+            }
+            row.addView(titleTv)
+            if (idx > 0) row.addView(upBtn)
+            if (queue.size > 1) row.addView(delBtn)
+            listBox.addView(row)
+        }
+
+        scroll.addView(listBox)
+        root.addView(scroll)
+        styleDialog(dialog)
+        dialog.show()
     }
 
     private fun applySavedThemeToPlayer() {
