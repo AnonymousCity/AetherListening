@@ -465,7 +465,6 @@ class MainActivity : AppCompatActivity() {
             suggestionsBox.addView(row)
         }
     }
-
     private fun showPlaylistManagerDialog() {
         val playlists = PlayerManager.getPlaylistNames()
         val likedCount = PlayerManager.getSavedSongs("liked_songs").size
@@ -724,4 +723,19 @@ class MainActivity : AppCompatActivity() {
                 binding.profileContainer.visibility = View.GONE
                 binding.homeHeaderGroup.visibility = View.VISIBLE
                 binding.cardDiscover.visibility = View.GONE
- 
+                binding.searchBoxCard.visibility = View.GONE
+
+                val playlistSongs = PlayerManager.getSongsInPlaylist(activePlaylistName)
+                val liked = PlayerManager.getSavedSongs("liked_songs")
+                val listToShow = playlistSongs.ifEmpty { liked }
+                binding.tvSectionTitle.text = "◈ Playlist · $activePlaylistName (${listToShow.size} lagu) ⌄"
+                if (listToShow.isNotEmpty()) adapter.submit(listToShow)
+                else adapter.submit(PlayerManager.queue().ifEmpty { realtimeTopDaily })
+            }
+            3 -> {
+                binding.contentMain.visibility = View.GONE
+                binding.profileContainer.visibility = View.VISIBLE
+            }
+        }
+    }
+}
