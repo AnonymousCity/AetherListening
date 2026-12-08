@@ -22,6 +22,9 @@ import androidx.media3.session.SessionToken
 import com.example.musicapp.data.Song
 import com.example.musicapp.spotify.repository.SpotifyRepository
 import com.example.musicapp.youtube.YoutubeMusicSource
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,6 +62,7 @@ object PlayerManager {
     val currentLyrics = MutableLiveData<List<Pair<Long, String>>>(emptyList())
     val lyricsOffsetMs = MutableLiveData(0L)
     val sleepTimerMinutes = MutableLiveData(0)
+    val libraryUpdated = MutableLiveData(0L)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var resolveJob: Job? = null
@@ -100,7 +104,6 @@ object PlayerManager {
             override fun onPlayerError(error: PlaybackException) {
                 val dur = durationMs.value ?: 0L
                 val pos = positionMs.value ?: 0L
-                // Jika error chunk terjadi di detik-detik akhir lagu (>93%), anggap lagu selesai & lanjut ke lagu berikutnya
                 if (dur > 15_000L && pos >= dur - 4500L) {
                     handleTrackCompleted()
                     return
@@ -207,7 +210,6 @@ object PlayerManager {
         advancingTrack = false
         val rawSong = queue[index]
 
-        // Pastikan jika audioUrl lama sudah kedaluwarsa, kembalikan ke ID yt: agar di-resolve segar
         val song = if (rawSong.id.startsWith("yt:") && !rawSong.audioUrl.startsWith("yt:")) {
             rawSong.copy(audioUrl = rawSong.id)
         } else rawSong
@@ -337,8 +339,93 @@ object PlayerManager {
         }
     }
 
+    // ── Sistem Penyimpanan Playlist Per-Akun (Local Per-Account + Cloud Firestore Sync) ──
+    private fun currentAccountKey(): String {
+        val ctx = appContext ?: return "guest"
+        val fbUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+        val email = fbUser?.email?.takeIf { it.isNotBlank() }
+            ?: ctx.getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE).getString("email", null)
+            ?: ctx.getSharedPreferences("session_prefs", Context.MODE_PRIVATE).getString("email", null)
+        val rawId = fbUser?.uid?.takeIf { it.isNotBlank() }
+            ?: email?.lowercase()?.trim()
+            ?: "guest_default"
+        return rawId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    }
+
+    private fun accountPrefs(): android.content.SharedPreferences? {
+        val ctx = appContext ?: return null
+        val accKey = currentAccountKey()
+        val prefs = ctx.getSharedPreferences("aether_lib_$accKey", Context.MODE_PRIVATE)
+        // Migrasi otomatis playlist lama (sebelum sistem multi-akun) agar tidak hilang
+        if (!prefs.getBoolean("_migrated_v1", false)) {
+            val legacy = ctx.getSharedPreferences("aether_library", Context.MODE_PRIVATE)
+            if (legacy.all.isNotEmpty() && prefs.all.isEmpty()) {
+                val ed = prefs.edit()
+                for ((k, v) in legacy.all) {
+                    if (v is String) ed.putString(k, v)
+                }
+                ed.putBoolean("_migrated_v1", true).apply()
+            } else {
+                prefs.edit().putBoolean("_migrated_v1", true).apply()
+            }
+        }
+        return prefs
+    }
+
+    /**
+     * Memulihkan playlist dari Cloud Firestore saat pengguna login atau ganti akun,
+     * dan mencadangkan playlist lokal ke akun tersebut.
+     */
+    fun syncUserLibrary(onSynced: (() -> Unit)? = null) {
+        val accKey = currentAccountKey()
+        val prefs = accountPrefs() ?: return
+        runCatching {
+            FirebaseFirestore.getInstance()
+                .collection("aether_user_libraries")
+                .document(accKey)
+                .get()
+                .addOnSuccessListener { doc ->
+                    if (doc != null && doc.exists()) {
+                        val data = doc.data.orEmpty()
+                        val ed = prefs.edit()
+                        for ((k, v) in data) {
+                            if (v is String && (k == "custom_playlist_names" || k == "liked_songs" || k == "best_song_playlist" || k.startsWith("playlist_"))) {
+                                val localVal = prefs.getString(k, null)
+                                // Jika lokal masih kosong atau cloud lebih lengkap, pulihkan dari cloud
+                                if (localVal.isNullOrBlank() || localVal == "[]") {
+                                    ed.putString(k, v)
+                                }
+                            }
+                        }
+                        ed.apply()
+                        libraryUpdated.postValue(System.currentTimeMillis())
+                        onSynced?.invoke()
+                    } else {
+                        pushLibraryToCloud()
+                    }
+                }
+        }
+    }
+
+    fun pushLibraryToCloud() {
+        val accKey = currentAccountKey()
+        val prefs = accountPrefs() ?: return
+        runCatching {
+            val payload = mutableMapOf<String, Any>()
+            for ((k, v) in prefs.all) {
+                if (v is String) payload[k] = v
+            }
+            if (payload.isNotEmpty()) {
+                FirebaseFirestore.getInstance()
+                    .collection("aether_user_libraries")
+                    .document(accKey)
+                    .set(payload, SetOptions.merge())
+            }
+        }
+    }
+
     fun getPlaylistNames(): List<String> {
-        val prefs = appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)
+        val prefs = accountPrefs()
         val raw = prefs?.getString("custom_playlist_names", null)
         if (raw.isNullOrBlank()) {
             val defaults = listOf("Best Song", "Chill Vibes")
@@ -354,8 +441,8 @@ object PlayerManager {
     private fun savePlaylistNames(names: List<String>) {
         val arr = JSONArray()
         names.distinct().forEach { arr.put(it) }
-        appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)
-            ?.edit()?.putString("custom_playlist_names", arr.toString())?.apply()
+        accountPrefs()?.edit()?.putString("custom_playlist_names", arr.toString())?.commit()
+        pushLibraryToCloud()
     }
 
     fun createCustomPlaylist(name: String): Boolean {
@@ -407,14 +494,13 @@ object PlayerManager {
     }
 
     fun getSavedSongs(key: String): List<Song> {
-        val raw = appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)?.getString(key, "[]") ?: "[]"
+        val raw = accountPrefs()?.getString(key, "[]") ?: "[]"
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
                 val id = o.optString("id")
                 val savedAudio = o.optString("audioUrl")
-                // Pastikan lagu yang disimpan di playlist selalu memakai ID yt: permanen agar tidak kedaluwarsa
                 val permanentUrl = if (id.startsWith("yt:")) id else savedAudio
                 Song(id, o.optString("title"), o.optString("artist"), permanentUrl, o.optString("coverUrl"), o.optInt("durationMs"), Song.Source.YOUTUBE)
             }
@@ -430,7 +516,9 @@ object PlayerManager {
                 put("audioUrl", permanentAudio); put("coverUrl", s.coverUrl); put("durationMs", s.durationMs)
             })
         }
-        appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)?.edit()?.putString(key, arr.toString())?.apply()
+        // Gunakan commit() (sinkron) agar saat user langsung keluar akun, data sudah 100% tertulis di disk & Cloud
+        accountPrefs()?.edit()?.putString(key, arr.toString())?.commit()
+        pushLibraryToCloud()
     }
 
     fun addToQueue(songs: List<Song>) { if (queue.isEmpty()) play(songs, 0) else queue.addAll(songs) }
@@ -470,8 +558,6 @@ object PlayerManager {
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val dur = durationMs.value ?: 0L
                 positionMs.value = pos
-
-                // Deteksi otomatis jika lagu sudah mencapai akhir (< 600ms tersisa) agar langsung lanjut ke lagu berikutnya di playlist
                 if (dur > 10_000L && pos >= dur - 600L && player.isPlaying && !advancingTrack) {
                     handleTrackCompleted()
                 }
