@@ -35,6 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.math.abs
+import kotlin.random.Random
 
 object PlayerManager {
 
@@ -48,6 +49,7 @@ object PlayerManager {
     private var queue: MutableList<Song> = mutableListOf()
     private var currentIndex: Int = 0
     private var triedSoundCloudFallback: Boolean = false
+    private var advancingTrack: Boolean = false
 
     val currentSong = MutableLiveData<Song?>(null)
     val isPlaying = MutableLiveData(false)
@@ -88,13 +90,22 @@ object PlayerManager {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     isLoadingStream.value = false
+                    advancingTrack = false
                     if (player.duration > 0) durationMs.value = player.duration
                 } else if (state == Player.STATE_ENDED) {
-                    next()
+                    handleTrackCompleted()
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val dur = durationMs.value ?: 0L
+                val pos = positionMs.value ?: 0L
+                // Jika error chunk terjadi di detik-detik akhir lagu (>93%), anggap lagu selesai & lanjut ke lagu berikutnya
+                if (dur > 15_000L && pos >= dur - 4500L) {
+                    handleTrackCompleted()
+                    return
+                }
+
                 val song = currentSong.value
                 if (song != null && !triedSoundCloudFallback) {
                     triedSoundCloudFallback = true
@@ -103,11 +114,16 @@ object PlayerManager {
                     resolveJob = scope.launch {
                         val scUrl = YoutubeMusicSource.resolveViaSoundCloud("${song.title} ${song.artist}")
                         isLoadingStream.value = false
-                        if (!scUrl.isNullOrBlank()) startPlaybackWithUrl(song, scUrl)
+                        if (!scUrl.isNullOrBlank()) {
+                            startPlaybackWithUrl(song, scUrl)
+                        } else if (queue.size > 1) {
+                            next()
+                        }
                     }
                     return
                 }
                 isLoadingStream.value = false
+                if (queue.size > 1) next()
             }
         })
 
@@ -124,12 +140,23 @@ object PlayerManager {
             }
             mediaSession = builder.build()
 
-            // Hubungkan MediaController ke PlaybackService agar muncul di Control Center & Lock Screen HP
             val token = SessionToken(
                 context.applicationContext,
                 ComponentName(context.applicationContext, PlaybackService::class.java)
             )
             MediaController.Builder(context.applicationContext, token).buildAsync()
+        }
+    }
+
+    private fun handleTrackCompleted() {
+        if (advancingTrack) return
+        advancingTrack = true
+        if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+            player.seekTo(0L)
+            player.play()
+            advancingTrack = false
+        } else {
+            next()
         }
     }
 
@@ -177,7 +204,13 @@ object PlayerManager {
         if (index !in queue.indices) return
         currentIndex = index
         triedSoundCloudFallback = false
-        val song = queue[index]
+        advancingTrack = false
+        val rawSong = queue[index]
+
+        // Pastikan jika audioUrl lama sudah kedaluwarsa, kembalikan ke ID yt: agar di-resolve segar
+        val song = if (rawSong.id.startsWith("yt:") && !rawSong.audioUrl.startsWith("yt:")) {
+            rawSong.copy(audioUrl = rawSong.id)
+        } else rawSong
 
         resolveJob?.cancel()
         runCatching { player.stop(); player.clearMediaItems() }
@@ -206,11 +239,14 @@ object PlayerManager {
 
             if (resolved.isNullOrBlank()) {
                 isLoadingStream.value = false
-                appContext?.let { Toast.makeText(it, "Gagal memuat stream", Toast.LENGTH_SHORT).show() }
+                if (queue.size > 1 && index + 1 < queue.size) {
+                    next()
+                } else {
+                    appContext?.let { Toast.makeText(it, "Gagal memuat stream", Toast.LENGTH_SHORT).show() }
+                }
                 return@launch
             }
             val updated = song.copy(audioUrl = resolved)
-            if (index in queue.indices) queue[index] = updated
             currentSong.value = updated
             runCatching { startPlaybackWithUrl(updated, resolved) }
         }
@@ -239,7 +275,7 @@ object PlayerManager {
             .replace("-", " ")
             .trim()
         val q = URLEncoder.encode("$cleanTitle ${song.artist}", "UTF-8")
-        val req = Request.Builder().url("https://lrclib.net/api/search?q=$q").header("User-Agent", "AetherListening/2.1").build()
+        val req = Request.Builder().url("https://lrclib.net/api/search?q=$q").header("User-Agent", "AetherListening/2.2").build()
         http.newCall(req).execute().use { resp ->
             val arr = JSONArray(resp.body?.string().orEmpty())
             if (arr.length() == 0) return emptyList()
@@ -250,14 +286,10 @@ object PlayerManager {
 
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                val synced = obj.optString("syncedLyrics", "")
-                if (synced.isNotBlank()) {
+                if (obj.optString("syncedLyrics", "").isNotBlank()) {
                     val dur = obj.optDouble("duration", targetSec.toDouble()).toInt()
                     val diff = abs(dur - targetSec)
-                    if (diff < bestDiff) {
-                        bestDiff = diff
-                        bestObj = obj
-                    }
+                    if (diff < bestDiff) { bestDiff = diff; bestObj = obj }
                 }
             }
             val chosen = bestObj ?: arr.getJSONObject(0)
@@ -270,17 +302,13 @@ object PlayerManager {
             val synced = chosen.optString("syncedLyrics", "")
             if (synced.isNotBlank()) {
                 val regex = Regex("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\](.*)")
-                val parsed = mutableListOf<Pair<Long, String>>()
-                parsed.add(0L to "♪ Intro Instrumental...")
+                val parsed = mutableListOf(0L to "◈ Intro Instrumental...")
                 for (line in synced.lines()) {
                     val m = regex.find(line) ?: continue
                     val min = m.groupValues[1].toLongOrNull() ?: 0L
                     val sec = (m.groupValues[2].toDoubleOrNull() ?: 0.0) * 1000.0
                     val text = m.groupValues[3].trim()
-                    if (text.isNotBlank()) {
-                        val stamp = (min * 60_000L + sec.toLong()) + autoIntroDelay
-                        parsed.add(stamp to text)
-                    }
+                    if (text.isNotBlank()) parsed.add(((min * 60_000L + sec.toLong()) + autoIntroDelay) to text)
                 }
                 if (parsed.size > 1) return parsed
             }
@@ -305,9 +333,7 @@ object PlayerManager {
                 sleepTimerMinutes.value = remaining
             }
             if (player.isPlaying) player.pause()
-            appContext?.let {
-                Toast.makeText(it, "Sleep Timer selesai, musik dihentikan 🌙", Toast.LENGTH_LONG).show()
-            }
+            appContext?.let { Toast.makeText(it, "Sleep Timer selesai, musik dihentikan", Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -352,9 +378,7 @@ object PlayerManager {
             list.add(0, song)
             saveSongs(key, list)
         }
-        if (playlistName.equals("Best Song", ignoreCase = true)) {
-            addToPlaylist(song)
-        }
+        if (playlistName.equals("Best Song", ignoreCase = true)) addToPlaylist(song)
     }
 
     fun getSongsInPlaylist(playlistName: String): List<Song> {
@@ -388,7 +412,11 @@ object PlayerManager {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                Song(o.optString("id"), o.optString("title"), o.optString("artist"), o.optString("audioUrl"), o.optString("coverUrl"), o.optInt("durationMs"), Song.Source.YOUTUBE)
+                val id = o.optString("id")
+                val savedAudio = o.optString("audioUrl")
+                // Pastikan lagu yang disimpan di playlist selalu memakai ID yt: permanen agar tidak kedaluwarsa
+                val permanentUrl = if (id.startsWith("yt:")) id else savedAudio
+                Song(id, o.optString("title"), o.optString("artist"), permanentUrl, o.optString("coverUrl"), o.optInt("durationMs"), Song.Source.YOUTUBE)
             }
         }.getOrDefault(emptyList())
     }
@@ -396,9 +424,10 @@ object PlayerManager {
     private fun saveSongs(key: String, songs: List<Song>) {
         val arr = JSONArray()
         songs.forEach { s ->
+            val permanentAudio = if (s.id.startsWith("yt:")) s.id else s.audioUrl
             arr.put(JSONObject().apply {
                 put("id", s.id); put("title", s.title); put("artist", s.artist)
-                put("audioUrl", s.audioUrl); put("coverUrl", s.coverUrl); put("durationMs", s.durationMs)
+                put("audioUrl", permanentAudio); put("coverUrl", s.coverUrl); put("durationMs", s.durationMs)
             })
         }
         appContext?.getSharedPreferences("aether_library", Context.MODE_PRIVATE)?.edit()?.putString(key, arr.toString())?.apply()
@@ -407,8 +436,29 @@ object PlayerManager {
     fun addToQueue(songs: List<Song>) { if (queue.isEmpty()) play(songs, 0) else queue.addAll(songs) }
     fun playNext(songs: List<Song>) { if (queue.isEmpty()) play(songs, 0) else queue.addAll((currentIndex + 1).coerceAtMost(queue.size), songs) }
     fun toggle() { if (player.isPlaying) player.pause() else if (player.mediaItemCount == 0) playAtIndex(currentIndex) else player.play() }
-    fun next() { if (queue.isNotEmpty()) playAtIndex(if (currentIndex + 1 < queue.size) currentIndex + 1 else 0) }
-    fun previous() { if (queue.isNotEmpty()) playAtIndex(if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex) }
+
+    fun next() {
+        if (queue.isEmpty()) return
+        val nextIdx = if (player.shuffleModeEnabled && queue.size > 1) {
+            var r = Random.nextInt(queue.size)
+            if (r == currentIndex) r = (currentIndex + 1) % queue.size
+            r
+        } else {
+            if (currentIndex + 1 < queue.size) currentIndex + 1 else 0
+        }
+        playAtIndex(nextIdx)
+    }
+
+    fun previous() {
+        if (queue.isEmpty()) return
+        if (player.currentPosition > 3500L) {
+            player.seekTo(0L)
+            return
+        }
+        val prevIdx = if (currentIndex - 1 >= 0) currentIndex - 1 else queue.lastIndex
+        playAtIndex(prevIdx)
+    }
+
     fun seekTo(pos: Long) { runCatching { player.seekTo(pos); positionMs.value = pos } }
     fun stop() { resolveJob?.cancel(); runCatching { player.stop(); player.clearMediaItems() }; queue.clear(); currentSong.value = null }
     fun queue(): List<Song> = queue.toList()
@@ -417,7 +467,14 @@ object PlayerManager {
         if (positionTicker?.isActive == true) return
         positionTicker = scope.launch {
             while (true) {
-                positionMs.value = player.currentPosition.coerceAtLeast(0L)
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val dur = durationMs.value ?: 0L
+                positionMs.value = pos
+
+                // Deteksi otomatis jika lagu sudah mencapai akhir (< 600ms tersisa) agar langsung lanjut ke lagu berikutnya di playlist
+                if (dur > 10_000L && pos >= dur - 600L && player.isPlaying && !advancingTrack) {
+                    handleTrackCompleted()
+                }
                 delay(250)
             }
         }
