@@ -108,7 +108,7 @@
                         <TextView android:id="@+id/tv_lyrics_sub" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="Sumber: BiniLyrics &amp; LRCLIB · Auto-Sync" android:textColor="#9A93A8" android:textSize="12sp"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/set_dynamic_island" android:layout_height="wrap_content" android:layout_width="match_parent" android:orientation="vertical" android:paddingVertical="7dp">
-                        <TextView android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="▣  Dynamic Island &amp; Latar Belakang" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
+                        <TextView android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="▣  Aether Wrapped" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
                         <TextView android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="Kontrol Pusat Kontrol &amp; pemutaran latar aktif" android:textColor="#9A93A8" android:textSize="12sp"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/set_data_cache" android:layout_height="wrap_content" android:layout_width="match_parent" android:orientation="vertical" android:paddingVertical="7dp">
