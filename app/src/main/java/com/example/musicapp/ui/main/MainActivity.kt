@@ -54,12 +54,10 @@ class MainActivity : AppCompatActivity() {
     private var currentTabIndex: Int = 0
     private var currentChipIndex: Int = 0
 
-    // Daftar Real-Time khusus Beranda (Tidak tertimpa hasil Search)
     private var realtimeDiscoverWeekly: List<Song> = emptyList()
     private var realtimeTopDaily: List<Song> = emptyList()
     private var searchResultsCache: List<Song> = emptyList()
 
-    // Palet Tema Dinamis (Bisa berubah real-time)
     private var colorBg = Color.parseColor("#0E0B16")
     private var colorAccent = Color.parseColor("#D8F54A")
     private var colorSurface = Color.parseColor("#1A1528")
@@ -90,6 +88,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         bindUserInfo()
+        // Sinkronisasi & pulihkan playlist milik akun yang sedang login (dari penyimpanan per-akun & Cloud Firestore)
+        PlayerManager.syncUserLibrary {
+            if (currentTabIndex == 2) selectTab(2)
+        }
+
         setupSettingsActions()
         setupLiveSearchSuggestions()
 
@@ -102,12 +105,10 @@ class MainActivity : AppCompatActivity() {
         binding.rvResults.layoutManager = LinearLayoutManager(this)
         binding.rvResults.adapter = adapter
 
-        // Terapkan Tema Tersimpan & Ubah Semua Kolom Abu-abu Jadi Modern
         val savedTheme = getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
             .getInt("theme_index", 0)
         applyAppTheme(savedTheme)
 
-        // Muat Discover Weekly & Top Daily Playlists secara Real-Time
         loadRealtimeHomeFeeds()
 
         val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
@@ -123,7 +124,6 @@ class MainActivity : AppCompatActivity() {
             if (currentTabIndex == 2) showPlaylistManagerDialog()
         }
 
-        // Chip Kategori Real-Time di Beranda
         binding.chipAll.setOnClickListener {
             highlightChip(0)
             loadRealtimeDailyCategory("Top 50 Hits Indonesia & Global Audio", "Top daily playlists · Real-Time")
@@ -141,11 +141,10 @@ class MainActivity : AppCompatActivity() {
             loadRealtimeDailyCategory("Billboard Hot 100 Top Songs Audio", "Global Top Charts · Real-Time")
         }
 
-        // Klik Banner Discover Weekly -> Putar Playlist Discover Weekly Real-Time (Bukan lagu yang sedang dicari!)
         val playDiscoverBanner = View.OnClickListener {
             if (realtimeDiscoverWeekly.isNotEmpty()) {
                 PlayerManager.play(realtimeDiscoverWeekly, 0)
-                Toast.makeText(this, "Memutar Discover Weekly Real-Time 🎧", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Memutar Discover Weekly Real-Time", Toast.LENGTH_SHORT).show()
             } else {
                 loadRealtimeHomeFeeds()
             }
@@ -159,9 +158,12 @@ class MainActivity : AppCompatActivity() {
         binding.navProfileCard.setOnClickListener { selectTab(3) }
 
         binding.btnLogout.setOnClickListener {
+            // Pastikan semua playlist dicadangkan ke Cloud & disk sebelum keluar akun
+            PlayerManager.pushLibraryToCloud()
             PlayerManager.stop()
             runCatching { FirebaseAuth.getInstance().signOut() }
-            listOf("music_app_session", "session_prefs", "session", "aether_user_prefs", "${packageName}_preferences").forEach {
+            // Hanya hapus status sesi login, JANGAN hapus data playlist atau preferensi akun
+            listOf("music_app_session", "session_prefs", "session").forEach {
                 getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().apply()
             }
             val intent = Intent(this, LoginActivity::class.java).apply {
@@ -172,7 +174,6 @@ class MainActivity : AppCompatActivity() {
             finish()
         }
 
-        // Hasil pencarian dari ViewModel hanya ditampilkan saat berada di Tab Search (Tab 1)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.results.collect { songs ->
@@ -218,10 +219,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Memuat Discover Weekly & Top Daily Playlists secara Real-Time dan Independen
-     * (Tidak akan pernah tertimpa oleh lagu yang kita cari atau setel).
-     */
     private fun loadRealtimeHomeFeeds() {
         val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
         val discoverQueries = listOf(
@@ -239,7 +236,6 @@ class MainActivity : AppCompatActivity() {
         val pickedDiscover = discoverQueries[dayOfYear % discoverQueries.size]
         val pickedDaily = dailyQueries[dayOfYear % dailyQueries.size]
 
-        // 1. Fetch Discover Weekly Real-Time (Khusus Banner Atas)
         lifecycleScope.launch {
             val discoverSongs = YoutubeMusicSource.searchSongs(pickedDiscover, limit = 15)
             if (discoverSongs.isNotEmpty()) {
@@ -251,7 +247,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 2. Fetch Top Daily Playlists Real-Time (Khusus Daftar Beranda)
         loadRealtimeDailyCategory(pickedDaily, "Top daily playlists · Real-Time")
     }
 
@@ -269,6 +264,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
     private fun applyAppTheme(themeIndex: Int) {
         val themes = arrayOf(
             "Tema Gelap Aether · Aksen Neon Lime",
