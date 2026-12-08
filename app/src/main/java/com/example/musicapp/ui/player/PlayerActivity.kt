@@ -1,6 +1,9 @@
 package com.example.musicapp.ui.player
 
+import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
@@ -21,7 +24,10 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayerBinding
     private var userSeeking = false
     private var showingLyrics = true
-    private val colorLime = Color.parseColor("#D8F54A")
+
+    private var colorBg = Color.parseColor("#161124")
+    private var colorAccent = Color.parseColor("#D8F54A")
+    private var colorSurface = Color.parseColor("#241D35")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +39,8 @@ class PlayerActivity : AppCompatActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+
+        applySavedThemeToPlayer()
 
         binding.btnPlayPause.setOnClickListener { PlayerManager.toggle() }
         binding.btnNext.setOnClickListener { PlayerManager.next() }
@@ -46,23 +54,19 @@ class PlayerActivity : AppCompatActivity() {
             Toast.makeText(this, if (liked) "Disimpan ke Koleksi Disukai" else "Dihapus dari Disukai", Toast.LENGTH_SHORT).show()
         }
 
-        // Tombol Tambah ke Playlist (Pilih playlist yang ada atau Buat Playlist Baru)
         val openPlaylistPicker = View.OnClickListener { showAddToPlaylistDialog() }
         binding.btnAddPlaylist.setOnClickListener(openPlaylistPicker)
         binding.btnAddPlaylistCard.setOnClickListener(openPlaylistPicker)
         binding.btnSaveBest.setOnClickListener(openPlaylistPicker)
 
-        // Tombol Sleep Timer langsung di halaman Lagu
         binding.btnSleepTimer.setOnClickListener { showSleepTimerDialog() }
-
-        // Ketuk judul mode di atas untuk menyempurnakan sinkronisasi lirik (jika MV punya intro panjang)
         binding.tvHeaderMode.setOnClickListener { showLyricsSyncAdjustDialog() }
 
         val toggleViewMode = View.OnClickListener {
             showingLyrics = !showingLyrics
             binding.lyricsScroll.visibility = if (showingLyrics) View.VISIBLE else View.GONE
             binding.coverCircleCard.visibility = if (showingLyrics) View.GONE else View.VISIBLE
-            binding.tvHeaderMode.text = if (showingLyrics) "Lirik Sinkron · Ketuk utk sesuaikan ⌄" else "Now Playing"
+            binding.tvHeaderMode.text = if (showingLyrics) "◈ SYNCED LYRICS · TAP TO CALIBRATE ⌄" else "◉ NOW PLAYING · VINYL MODE"
         }
         binding.btnToggleLyrics.setOnClickListener(toggleViewMode)
         binding.btnSwitchCover.setOnClickListener(toggleViewMode)
@@ -70,13 +74,13 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnShuffle.setOnClickListener {
             val p = PlayerManager.player
             p.shuffleModeEnabled = !p.shuffleModeEnabled
-            binding.btnShuffle.alpha = if (p.shuffleModeEnabled) 1.0f else 0.5f
+            binding.btnShuffle.setTextColor(if (p.shuffleModeEnabled) colorAccent else Color.WHITE)
         }
 
         binding.btnRepeat.setOnClickListener {
             val p = PlayerManager.player
             p.repeatMode = if (p.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
-            binding.btnRepeat.alpha = if (p.repeatMode != Player.REPEAT_MODE_OFF) 1.0f else 0.5f
+            binding.btnRepeat.setTextColor(if (p.repeatMode != Player.REPEAT_MODE_OFF) colorAccent else Color.WHITE)
         }
 
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -115,8 +119,8 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         PlayerManager.sleepTimerMinutes.observe(this) { mins ->
-            binding.btnSleepTimer.text = if (mins > 0) "🌙 ${mins}m" else "🌙 Timer"
-            binding.btnSleepTimer.setTextColor(if (mins > 0) colorLime else Color.WHITE)
+            binding.btnSleepTimer.text = if (mins > 0) "⧗ ${mins}M" else "⧗ TIMER"
+            binding.btnSleepTimer.setTextColor(if (mins > 0) colorAccent else Color.WHITE)
         }
 
         PlayerManager.currentLyrics.observe(this) {
@@ -132,12 +136,54 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun applySavedThemeToPlayer() {
+        val idx = getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE).getInt("theme_index", 0)
+        when (idx) {
+            1 -> {
+                colorBg = Color.parseColor("#05070B")
+                colorAccent = Color.parseColor("#00F0FF")
+                colorSurface = Color.parseColor("#0E1520")
+            }
+            2 -> {
+                colorBg = Color.parseColor("#14091D")
+                colorAccent = Color.parseColor("#FF4D94")
+                colorSurface = Color.parseColor("#241233")
+            }
+            else -> {
+                colorBg = Color.parseColor("#161124")
+                colorAccent = Color.parseColor("#D8F54A")
+                colorSurface = Color.parseColor("#241D35")
+            }
+        }
+        binding.playerRoot.setBackgroundColor(colorBg)
+        binding.tvLyricActive.setTextColor(colorAccent)
+        binding.cardPlayPause.setCardBackgroundColor(colorAccent)
+        binding.btnAddPlaylistCard.strokeColor = colorAccent
+        binding.btnAddPlaylist.setTextColor(colorAccent)
+        binding.btnSaveBest.setTextColor(colorAccent)
+        binding.btnToggleLyrics.strokeColor = colorAccent
+        binding.seekBar.progressTintList = ColorStateList.valueOf(colorAccent)
+        binding.seekBar.thumbTintList = ColorStateList.valueOf(colorAccent)
+    }
+
+    private fun styleDialog(dialog: AlertDialog) {
+        dialog.setOnShowListener {
+            val bg = GradientDrawable().apply {
+                cornerRadius = 56f
+                setColor(colorSurface)
+                setStroke(3, colorAccent)
+            }
+            dialog.window?.setBackgroundDrawable(bg)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colorAccent)
+        }
+    }
+
     private fun showAddToPlaylistDialog() {
         val song = PlayerManager.currentSong.value ?: return
         val existing = PlayerManager.getPlaylistNames()
-        val options = (listOf("➕ Buat Playlist Baru...") + existing.map { "🎵 Simpan ke: $it" }).toTypedArray()
+        val options = (listOf("＋  Buat Playlist Baru...") + existing.map { "◈  Simpan ke: $it" }).toTypedArray()
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Simpan \"${song.title}\" ke Playlist")
             .setItems(options) { _, which ->
                 if (which == 0) {
@@ -145,18 +191,22 @@ class PlayerActivity : AppCompatActivity() {
                 } else {
                     val chosenName = existing[which - 1]
                     PlayerManager.addSongToNamedPlaylist(chosenName, song)
-                    Toast.makeText(this, "Ditambahkan ke playlist \"$chosenName\"!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Ditambahkan ke playlist \"$chosenName\"", Toast.LENGTH_SHORT).show()
                 }
             }
-            .show()
+            .create()
+        styleDialog(dialog)
+        dialog.show()
     }
 
     private fun showCreateNewPlaylistDialog(songToAdd: com.example.musicapp.data.Song) {
         val input = EditText(this).apply {
-            hint = "Nama playlist baru (misal: Lagu Galau / Workout)"
-            setPadding(48, 32, 48, 32)
+            hint = "Nama playlist baru (misal: Night Drive)"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding(48, 36, 48, 36)
         }
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Buat Playlist Baru")
             .setView(input)
             .setPositiveButton("Buat & Simpan") { _, _ ->
@@ -167,55 +217,58 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+        styleDialog(dialog)
+        dialog.show()
     }
 
     private fun showSleepTimerDialog() {
         val items = arrayOf(
-            "Matikan Sleep Timer",
-            "🌙 10 Menit",
-            "🌙 15 Menit",
-            "🌙 30 Menit",
-            "🌙 45 Menit",
-            "🌙 60 Menit (1 Jam)"
+            "✕  Matikan Sleep Timer",
+            "⧗  10 Menit",
+            "⧗  15 Menit",
+            "⧗  30 Menit",
+            "⧗  45 Menit",
+            "⧗  60 Menit (1 Jam)"
         )
         val mins = intArrayOf(0, 10, 15, 30, 45, 60)
-        AlertDialog.Builder(this)
-            .setTitle("Sleep Timer (Matikan Musik Otomatis)")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Sleep Timer Otomatis")
             .setItems(items) { _, i ->
                 PlayerManager.setSleepTimer(mins[i])
-                val msg = if (mins[i] == 0) "Sleep Timer dimatikan" else "Musik akan berhenti dalam ${mins[i]} menit"
+                val msg = if (mins[i] == 0) "Sleep Timer dimatikan" else "Musik berhenti dalam ${mins[i]} menit"
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
-            .show()
+            .create()
+        styleDialog(dialog)
+        dialog.show()
     }
 
     private fun showLyricsSyncAdjustDialog() {
         val options = arrayOf(
-            "⏪ Lambatkan Lirik 2 Detik (Jika lirik terlalu cepat)",
-            "⏪ Lambatkan Lirik 0.8 Detik",
-            "🔄 Reset ke Waktu Default (0.0s)",
-            "⏩ Cepatkan Lirik 0.8 Detik",
-            "⏩ Cepatkan Lirik 2 Detik (Jika lirik terlambat)"
+            "«  Lambatkan Lirik 2.0 Detik (Jika lirik terlalu cepat)",
+            "‹  Lambatkan Lirik 0.8 Detik",
+            "◈  Reset ke Waktu Default (0.0s)",
+            "›  Cepatkan Lirik 0.8 Detik",
+            "»  Cepatkan Lirik 2.0 Detik (Jika lirik terlambat)"
         )
         val deltas = longArrayOf(-2000L, -800L, 0L, 800L, 2000L)
-        AlertDialog.Builder(this)
-            .setTitle("Sesuaikan Ketukan Lirik & Penyanyi")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Kalibrasi Ketukan Lirik & Vokal")
             .setItems(options) { _, i ->
-                if (i == 2) {
-                    PlayerManager.lyricsOffsetMs.value = 0L
-                } else {
-                    PlayerManager.adjustLyricsOffset(deltas[i])
-                }
+                if (i == 2) PlayerManager.lyricsOffsetMs.value = 0L
+                else PlayerManager.adjustLyricsOffset(deltas[i])
                 updateLyricsDisplay(PlayerManager.positionMs.value ?: 0L)
-                Toast.makeText(this, "Timing lirik disesuaikan!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Timing lirik dikalibrasi", Toast.LENGTH_SHORT).show()
             }
-            .show()
+            .create()
+        styleDialog(dialog)
+        dialog.show()
     }
 
     private fun updateLikeIcon(liked: Boolean) {
         binding.tvHeart.text = if (liked) "♥" else "♡"
-        binding.tvHeart.setTextColor(if (liked) colorLime else Color.WHITE)
+        binding.tvHeart.setTextColor(if (liked) colorAccent else Color.WHITE)
     }
 
     private fun updateLyricsDisplay(positionMs: Long) {
@@ -230,7 +283,7 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.tvLyricActive.text = lines[activeIdx].second
         val upcoming = lines.drop(activeIdx + 1).take(6).joinToString("\n\n") { it.second }
-        binding.tvLyricUpcoming.text = upcoming.ifBlank { "♪ • • •" }
+        binding.tvLyricUpcoming.text = upcoming.ifBlank { "◈  ◈  ◈" }
     }
 
     private fun formatMs(ms: Long): String {
