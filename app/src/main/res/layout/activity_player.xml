@@ -1,35 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/player_root"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="#161124" android:orientation="vertical"
     android:paddingHorizontal="24dp" android:paddingTop="16dp" android:paddingBottom="16dp">
 
-    <!-- Header Atas -->
     <RelativeLayout android:layout_width="match_parent" android:layout_height="wrap_content">
         <ImageButton android:id="@+id/btn_back" android:layout_width="40dp" android:layout_height="40dp" android:background="?attr/selectableItemBackgroundBorderless" android:rotation="90" android:src="@android:drawable/ic_media_play" app:tint="#FFFFFF" />
-        <TextView android:id="@+id/tv_header_mode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_centerInParent="true" android:text="Lirik Sinkron · Ketuk utk sesuaikan ⌄" android:textColor="#B3FFFFFF" android:textSize="12.5sp" android:textStyle="bold" />
-        <com.google.android.material.card.MaterialCardView android:id="@+id/btn_like_card" android:layout_width="40dp" android:layout_height="40dp" android:layout_alignParentEnd="true" app:cardBackgroundColor="#241D35" app:cardCornerRadius="20dp" app:cardElevation="0dp" app:strokeWidth="0dp">
+        <TextView android:id="@+id/tv_header_mode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_centerInParent="true" android:text="◈ SYNCED LYRICS · TAP TO CALIBRATE ⌄" android:letterSpacing="0.04" android:textColor="#B3FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+        <com.google.android.material.card.MaterialCardView android:id="@+id/btn_like_card" android:layout_width="40dp" android:layout_height="40dp" android:layout_alignParentEnd="true" app:cardBackgroundColor="#241D35" app:cardCornerRadius="20dp" app:cardElevation="0dp" app:strokeColor="#33FFFFFF" app:strokeWidth="1dp">
             <TextView android:id="@+id/tv_heart" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:text="♡" android:textColor="#FFFFFF" android:textSize="18sp" />
         </com.google.android.material.card.MaterialCardView>
     </RelativeLayout>
 
-    <!-- Area Tengah: Lirik Sinkron atau Cover Bulat -->
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="10dp" android:layout_weight="1">
         <ScrollView android:id="@+id/lyrics_scroll" android:layout_width="match_parent" android:layout_height="match_parent" android:scrollbars="none" android:visibility="visible">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingVertical="18dp">
-                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="• • •" android:textColor="#66FFFFFF" android:textSize="18sp" android:textStyle="bold" />
-                <TextView android:id="@+id/tv_lyric_active" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:lineSpacingExtra="4dp" android:text="♪ Memuat lirik sinkron..." android:textColor="#D8F54A" android:textSize="25sp" android:textStyle="bold" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◈  ◈  ◈" android:textColor="#66FFFFFF" android:textSize="13sp" android:textStyle="bold" />
+                <TextView android:id="@+id/tv_lyric_active" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:lineSpacingExtra="4dp" android:text="Memuat lirik sinkron..." android:textColor="#D8F54A" android:textSize="25sp" android:textStyle="bold" />
                 <TextView android:id="@+id/tv_lyric_upcoming" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:lineSpacingExtra="6dp" android:text="..." android:textColor="#8A829E" android:textSize="20sp" android:textStyle="bold" />
             </LinearLayout>
         </ScrollView>
 
-        <com.google.android.material.card.MaterialCardView android:id="@+id/cover_circle_card" android:layout_width="250dp" android:layout_height="250dp" android:layout_gravity="center" android:visibility="gone" app:cardBackgroundColor="#241D35" app:cardCornerRadius="125dp" app:cardElevation="8dp" app:strokeWidth="0dp">
+        <com.google.android.material.card.MaterialCardView android:id="@+id/cover_circle_card" android:layout_width="250dp" android:layout_height="250dp" android:layout_gravity="center" android:visibility="gone" app:cardBackgroundColor="#241D35" app:cardCornerRadius="125dp" app:cardElevation="8dp" app:strokeColor="#40D8F54A" app:strokeWidth="2dp">
             <ImageView android:id="@+id/iv_cover" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:src="@drawable/ic_app_logo" />
         </com.google.android.material.card.MaterialCardView>
     </FrameLayout>
 
-    <!-- Info Lagu + Tombol Tambah ke Custom Playlist -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
         <com.google.android.material.card.MaterialCardView android:layout_width="48dp" android:layout_height="48dp" app:cardBackgroundColor="#241D35" app:cardCornerRadius="12dp" app:cardElevation="0dp" app:strokeWidth="0dp">
             <ImageView android:id="@+id/iv_mini_thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:src="@drawable/ic_app_logo" />
@@ -38,44 +36,44 @@
             <TextView android:id="@+id/tv_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Judul Lagu" android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold" />
             <TextView android:id="@+id/tv_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Nama Artis" android:textColor="#9A93A8" android:textSize="13sp" />
         </LinearLayout>
-        <com.google.android.material.card.MaterialCardView android:id="@+id/btn_add_playlist_card" android:layout_width="wrap_content" android:layout_height="34dp" app:cardBackgroundColor="#241D35" app:cardCornerRadius="17dp" app:cardElevation="0dp" app:strokeColor="#D8F54A" app:strokeWidth="1dp">
-            <TextView android:id="@+id/btn_add_playlist" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="12dp" android:text="＋ Playlist" android:textColor="#D8F54A" android:textSize="12sp" android:textStyle="bold" />
+        <com.google.android.material.card.MaterialCardView android:id="@+id/btn_add_playlist_card" android:layout_width="wrap_content" android:layout_height="34dp" app:cardBackgroundColor="#241D35" app:cardCornerRadius="17dp" app:cardElevation="0dp" app:strokeColor="#D8F54A" app:strokeWidth="1.5dp">
+            <TextView android:id="@+id/btn_add_playlist" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="12dp" android:text="＋ PLAYLIST" android:letterSpacing="0.04" android:textColor="#D8F54A" android:textSize="11sp" android:textStyle="bold" />
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
-    <TextView android:id="@+id/tv_loading" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="Memuat stream audio..." android:textColor="#D8F54A" android:textSize="11sp" android:visibility="gone" />
+    <TextView android:id="@+id/tv_loading" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="◈ Memuat stream audio..." android:textColor="#D8F54A" android:textSize="11sp" android:visibility="gone" />
 
     <SeekBar android:id="@+id/seek_bar" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:max="100" android:progressBackgroundTint="#33FFFFFF" android:progressTint="#D8F54A" android:thumbTint="#D8F54A" />
 
     <RelativeLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="8dp">
         <TextView android:id="@+id/tv_current" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0:00" android:textColor="#9A93A8" android:textSize="11sp" />
         <com.google.android.material.card.MaterialCardView android:layout_width="wrap_content" android:layout_height="20dp" android:layout_centerInParent="true" app:cardBackgroundColor="#241D35" app:cardCornerRadius="10dp" app:cardElevation="0dp" app:strokeColor="#33FFFFFF" app:strokeWidth="1dp">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="10dp" android:text="Opus · 160 kbps" android:textColor="#B3FFFFFF" android:textSize="10sp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="10dp" android:text="◈ HI-RES OPUS · 160 KBPS" android:textColor="#B3FFFFFF" android:textSize="9.5sp" android:textStyle="bold" />
         </com.google.android.material.card.MaterialCardView>
         <TextView android:id="@+id/tv_total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_alignParentEnd="true" android:text="0:00" android:textColor="#9A93A8" android:textSize="11sp" />
     </RelativeLayout>
 
-    <!-- Kontrol Utama -->
+    <!-- Kontrol Utama Tanpa Emoji Keyboard -->
     <LinearLayout android:id="@+id/controls" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center_vertical" android:orientation="horizontal">
-        <TextView android:id="@+id/btn_shuffle" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:gravity="center" android:text="🔀" android:textColor="#FFFFFF" android:textSize="17sp" />
+        <TextView android:id="@+id/btn_shuffle" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:gravity="center" android:text="⇄" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" />
         <ImageButton android:id="@+id/btn_prev" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="?attr/selectableItemBackgroundBorderless" android:src="@android:drawable/ic_media_previous" app:tint="#FFFFFF" />
-        <com.google.android.material.card.MaterialCardView android:layout_width="66dp" android:layout_height="66dp" app:cardBackgroundColor="#D8F54A" app:cardCornerRadius="33dp" app:cardElevation="0dp" app:strokeWidth="0dp">
+        <com.google.android.material.card.MaterialCardView android:id="@+id/card_play_pause" android:layout_width="66dp" android:layout_height="66dp" app:cardBackgroundColor="#D8F54A" app:cardCornerRadius="33dp" app:cardElevation="0dp" app:strokeWidth="0dp">
             <ImageButton android:id="@+id/btn_play_pause" android:layout_width="match_parent" android:layout_height="match_parent" android:background="?attr/selectableItemBackgroundBorderless" android:src="@android:drawable/ic_media_pause" app:tint="#0E0B16" />
         </com.google.android.material.card.MaterialCardView>
         <ImageButton android:id="@+id/btn_next" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="?attr/selectableItemBackgroundBorderless" android:src="@android:drawable/ic_media_next" app:tint="#FFFFFF" />
-        <TextView android:id="@+id/btn_repeat" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:gravity="center" android:text="🔁" android:textColor="#FFFFFF" android:textSize="17sp" />
+        <TextView android:id="@+id/btn_repeat" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:gravity="center" android:text="↻" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Bar Bawah: Lirik 💬 | Simpan ke Playlist ☰ | Sleep Timer 🌙 | Cover 💿 -->
+    <!-- Bar Bawah Custom Badges Tanpa Emoji Keyboard -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
-        <com.google.android.material.card.MaterialCardView android:id="@+id/btn_toggle_lyrics" android:layout_width="42dp" android:layout_height="36dp" app:cardBackgroundColor="#33D8F54A" app:cardCornerRadius="10dp" app:cardElevation="0dp" app:strokeWidth="0dp">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:text="💬" android:textSize="15sp" />
+        <com.google.android.material.card.MaterialCardView android:id="@+id/btn_toggle_lyrics" android:layout_width="wrap_content" android:layout_height="34dp" app:cardBackgroundColor="#33D8F54A" app:cardCornerRadius="10dp" app:cardElevation="0dp" app:strokeColor="#D8F54A" app:strokeWidth="1dp">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="12dp" android:text="≡ LYRICS" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
         </com.google.android.material.card.MaterialCardView>
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
-        <TextView android:id="@+id/btn_save_best" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="☰ Playlist" android:textColor="#D8F54A" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/btn_save_best" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◈ PLAYLIST" android:textColor="#D8F54A" android:textSize="11.5sp" android:textStyle="bold" />
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
-        <TextView android:id="@+id/btn_sleep_timer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🌙 Timer" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+        <TextView android:id="@+id/btn_sleep_timer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="⧗ TIMER" android:textColor="#FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
         <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
-        <TextView android:id="@+id/btn_switch_cover" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="💿 Cover" android:textColor="#B3FFFFFF" android:textSize="12sp" />
+        <TextView android:id="@+id/btn_switch_cover" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="◉ VINYL" android:textColor="#B3FFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
