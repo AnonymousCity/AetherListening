@@ -68,7 +68,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:letterSpacing="0.08"
-                android:text="AETHER HI-FI STREAMING"
+                android:text="AETHER MUSIC STREAMING"
                 android:textColor="#D8F54A"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -140,7 +140,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 android:paddingHorizontal="12dp"
-                android:text="▶  Hi-Res Audio"
+                android:text="▶  Standart Audio"
                 android:textColor="#14111F"
                 android:textSize="11sp"
                 android:textStyle="bold" />
