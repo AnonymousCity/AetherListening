@@ -48,7 +48,7 @@
     <RelativeLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="8dp">
         <TextView android:id="@+id/tv_current" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0:00" android:textColor="#9A93A8" android:textSize="11sp" />
         <com.google.android.material.card.MaterialCardView android:layout_width="wrap_content" android:layout_height="20dp" android:layout_centerInParent="true" app:cardBackgroundColor="#241D35" app:cardCornerRadius="10dp" app:cardElevation="0dp" app:strokeColor="#33FFFFFF" app:strokeWidth="1dp">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="10dp" android:text="◈ HI-RES OPUS · 160 KBPS" android:textColor="#B3FFFFFF" android:textSize="9.5sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:paddingHorizontal="10dp" android:text="◈ Standar Audio" android:textColor="#B3FFFFFF" android:textSize="9.5sp" android:textStyle="bold" />
         </com.google.android.material.card.MaterialCardView>
         <TextView android:id="@+id/tv_total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_alignParentEnd="true" android:text="0:00" android:textColor="#9A93A8" android:textSize="11sp" />
     </RelativeLayout>
