@@ -97,7 +97,7 @@
                     </LinearLayout>
                     <LinearLayout android:id="@+id/set_playback" android:layout_height="wrap_content" android:layout_width="match_parent" android:orientation="vertical" android:paddingVertical="7dp">
                         <TextView android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="◉  Pemutaran &amp; Kualitas Audio" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
-                        <TextView android:id="@+id/tv_playback_sub" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="Hi-Res Opus 160kbps · Smart Equalizer" android:textColor="#9A93A8" android:textSize="12sp"/>
+                        <TextView android:id="@+id/tv_playback_sub" android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="Standard Audio· Smart Equalizer" android:textColor="#9A93A8" android:textSize="12sp"/>
                     </LinearLayout>
                     <LinearLayout android:id="@+id/set_appearance" android:layout_height="wrap_content" android:layout_width="match_parent" android:orientation="vertical" android:paddingVertical="7dp">
                         <TextView android:layout_height="wrap_content" android:layout_width="wrap_content" android:text="✦  Tampilan &amp; Tema Aplikasi" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
