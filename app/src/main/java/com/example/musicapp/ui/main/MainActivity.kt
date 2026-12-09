@@ -132,19 +132,19 @@ class MainActivity : AppCompatActivity() {
 
         binding.chipAll.setOnClickListener {
             highlightChip(0)
-            loadRealtimeDailyCategory("Top 50 Hits Indonesia & Global official audio", "Top daily playlists · Real-Time")
+            loadRealtimeDailyCategory("Top 50 Hits Indonesia & Global", "Top daily playlists · Real-Time")
         }
         binding.chipNew.setOnClickListener {
             highlightChip(1)
-            loadRealtimeDailyCategory("New Release Music official audio 2025 2026", "New Releases · Real-Time")
+            loadRealtimeDailyCategory("New Release Music 2025 2026", "New Releases · Real-Time")
         }
         binding.chipTrending.setOnClickListener {
             highlightChip(2)
-            loadRealtimeDailyCategory("Trending Songs Indonesia official audio", "Trending Now · Real-Time")
+            loadRealtimeDailyCategory("Trending Songs Indonesia", "Trending Now · Real-Time")
         }
         binding.chipTop.setOnClickListener {
             highlightChip(3)
-            loadRealtimeDailyCategory("Billboard Hot 100 official audio", "Global Top Charts · Real-Time")
+            loadRealtimeDailyCategory("Billboard Hot 100", "Global Top Charts · Real-Time")
         }
 
         val playDiscoverBanner = View.OnClickListener {
@@ -235,15 +235,15 @@ class MainActivity : AppCompatActivity() {
     private fun loadRealtimeHomeFeeds() {
         val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
         val discoverQueries = listOf(
-            "Chill Indie Pop Hits official audio",
-            "Late Night Vibes R&B Soul official audio",
-            "Global Hits Discover Weekly official audio",
-            "Alternative Rock Pop Hits official audio"
+            "Chill Indie Pop Hits",
+            "Late Night Vibes R&B Soul",
+            "Global Hits Discover Weekly",
+            "Alternative Rock Pop Hits"
         )
         val dailyQueries = listOf(
-            "Top 50 Indonesia official audio",
-            "Pop Indonesia & Barat official audio",
-            "Top Daily Hits official audio"
+            "Top 50 Indonesia",
+            "Pop Indonesia & Barat",
+            "Top Daily Hits"
         )
 
         val pickedDiscover = discoverQueries[dayOfYear % discoverQueries.size]
@@ -426,13 +426,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderSuggestionRows(items: List<String>) {
+        val blockedSuggestions = listOf(
+            "album", "albums", "full", "ranked", "completos",
+            "chronological", "hours", "dj", "playlist", "mix"
+        )
+        val filtered = items.filterNot { s ->
+            val lower = s.lowercase()
+            blockedSuggestions.any { lower.contains(it) }
+        }
+
         suggestionsBox.removeAllViews()
-        if (items.isEmpty() || binding.searchBoxCard.visibility != View.VISIBLE) {
+        if (filtered.isEmpty() || binding.searchBoxCard.visibility != View.VISIBLE) {
             suggestionsBox.visibility = View.GONE
             return
         }
         suggestionsBox.visibility = View.VISIBLE
-        items.forEach { text ->
+        filtered.forEach { text ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1019,4 +1028,3 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
-            
