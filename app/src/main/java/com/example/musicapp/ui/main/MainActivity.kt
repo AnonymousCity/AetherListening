@@ -90,9 +90,13 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
+        PlayerManager.init(this)
         bindUserInfo()
         PlayerManager.syncUserLibrary {
-            if (currentTabIndex == 2) selectTab(2)
+            runOnUiThread {
+                bindUserInfo()
+                if (currentTabIndex == 2) selectTab(2)
+            }
         }
 
         setupSettingsActions()
@@ -128,19 +132,19 @@ class MainActivity : AppCompatActivity() {
 
         binding.chipAll.setOnClickListener {
             highlightChip(0)
-            loadRealtimeDailyCategory("Top 50 Hits Indonesia & Global Audio", "Top daily playlists · Real-Time")
+            loadRealtimeDailyCategory("Top 50 Hits Indonesia & Global official audio", "Top daily playlists · Real-Time")
         }
         binding.chipNew.setOnClickListener {
             highlightChip(1)
-            loadRealtimeDailyCategory("New Release Music Official Audio 2025 2026", "New Releases · Real-Time")
+            loadRealtimeDailyCategory("New Release Music official audio 2025 2026", "New Releases · Real-Time")
         }
         binding.chipTrending.setOnClickListener {
             highlightChip(2)
-            loadRealtimeDailyCategory("Viral Trending Songs Indonesia Audio", "Trending Now · Real-Time")
+            loadRealtimeDailyCategory("Trending Songs Indonesia official audio", "Trending Now · Real-Time")
         }
         binding.chipTop.setOnClickListener {
             highlightChip(3)
-            loadRealtimeDailyCategory("Billboard Hot 100 Top Songs Audio", "Global Top Charts · Real-Time")
+            loadRealtimeDailyCategory("Billboard Hot 100 official audio", "Global Top Charts · Real-Time")
         }
 
         val playDiscoverBanner = View.OnClickListener {
@@ -231,15 +235,15 @@ class MainActivity : AppCompatActivity() {
     private fun loadRealtimeHomeFeeds() {
         val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
         val discoverQueries = listOf(
-            "Chill Indie Pop Hits Official Audio",
-            "Late Night Vibes R&B Soul Audio",
-            "Viral Global Hits Discover Weekly Audio",
-            "Best Alternative Rock & Pop Hits Audio"
+            "Chill Indie Pop Hits official audio",
+            "Late Night Vibes R&B Soul official audio",
+            "Global Hits Discover Weekly official audio",
+            "Alternative Rock Pop Hits official audio"
         )
         val dailyQueries = listOf(
-            "Top 50 Indonesia Terpopuler Hari Ini Audio",
-            "Lagu Pop Indonesia & Barat Viral Hari Ini",
-            "Top Daily Hits Indonesia & Global Official Audio"
+            "Top 50 Indonesia official audio",
+            "Pop Indonesia & Barat official audio",
+            "Top Daily Hits official audio"
         )
 
         val pickedDiscover = discoverQueries[dayOfYear % discoverQueries.size]
@@ -637,9 +641,9 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Simpan") { _, _ ->
                 val newName = input.text.toString().trim()
                 if (newName.isNotEmpty()) {
-                    getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
-                        .edit().putString("display_name", newName).apply()
+                    PlayerManager.saveAccountProfileName(newName)
                     bindUserInfo()
+                    Toast.makeText(this, "Nama profil disimpan untuk akun ini!", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Batal", null)
@@ -928,8 +932,10 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
         val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
-        val name = prefs.getString("display_name", null)?.takeIf { it.isNotBlank() }
-            ?: firebaseUser?.displayName?.takeIf { it.isNotBlank() } ?: "Rakhan Alfiansyah"
+        val baseName = firebaseUser?.displayName?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("display_name", null)?.takeIf { it.isNotBlank() }
+            ?: "Rakhan Alfiansyah"
+        val name = PlayerManager.getAccountProfileName(baseName)
         val email = prefs.getString("email", null)?.takeIf { it.isNotBlank() }
             ?: firebaseUser?.email?.takeIf { it.isNotBlank() } ?: "listener@aether.app"
         val photo = prefs.getString("photo_url", null) ?: firebaseUser?.photoUrl?.toString()
@@ -1013,5 +1019,4 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
-
-                
+            
