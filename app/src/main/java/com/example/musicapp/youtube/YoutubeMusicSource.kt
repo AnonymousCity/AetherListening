@@ -80,24 +80,26 @@ object YoutubeMusicSource {
         searchSongs("$query topic", 1).firstOrNull()?.audioUrl?.removePrefix(PREFIX)
     }
 
-            suspend fun searchSongs(query: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanQuery = query.trim()
-            val search = ServiceList.YouTube.getSearchExtractor("$cleanQuery official audio")
+    suspend fun searchSongs(query: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@withContext emptyList()
+
+        val blockedWords = listOf(
+            "live stream", "livestream", "replay", "podcast",
+            "full album", "kumpulan", "medley", "nonstop",
+            "1 hour", "2 hours", "3 hours", "5 hours"
+        )
+
+        fun queryYoutube(q: String): List<Song> = runCatching {
+            val search = ServiceList.YouTube.getSearchExtractor(q)
             search.fetchPage()
-
-            val blockedWords = listOf(
-                "live stream", "livestream", "replay", "podcast",
-                "full album", "1 hour", "2 hours", "3 hours", "nonstop"
-            )
-
             search.initialPage.items
                 .filterIsInstance<StreamInfoItem>()
                 .filter { item ->
                     val titleLower = item.name.lowercase()
                     val uploaderLower = item.uploaderName.orEmpty().lowercase()
                     val isBlocked = blockedWords.any { titleLower.contains(it) || uploaderLower.contains(it) }
-                    val validDuration = item.duration in 30..720
+                    val validDuration = item.duration in 40..600
                     item.url.isNotBlank() && validDuration && !isBlocked
                 }
                 .take(limit)
@@ -114,9 +116,10 @@ object YoutubeMusicSource {
                     )
                 }
         }.getOrElse { emptyList() }
+
+        val primary = queryYoutube(cleanQuery)
+        if (primary.size >= 3) primary else queryYoutube("$cleanQuery song")
     }
-
-
 
     suspend fun resolveSongAudioUrl(song: Song): String? = withContext(Dispatchers.IO) {
         if (!needsResolution(song)) return@withContext song.audioUrl
