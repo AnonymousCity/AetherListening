@@ -80,13 +80,32 @@ object YoutubeMusicSource {
         searchSongs("$query topic", 1).firstOrNull()?.audioUrl?.removePrefix(PREFIX)
     }
 
-    suspend fun searchSongs(query: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
+        suspend fun searchSongs(query: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
         runCatching {
-            val search = ServiceList.YouTube.getSearchExtractor(query.trim())
+            val cleanQuery = query.trim()
+            val search = ServiceList.YouTube.getSearchExtractor(
+                "$cleanQuery official audio",
+                listOf("Music"),
+                ""
+            )
             search.fetchPage()
+
+            val blockedWords = listOf(
+                "live", "replay", "stream", "podcast",
+                "full album", "compilation", "kumpulan", "medley",
+                "mix 1 hour", "1 hour", "2 hours", "nonstop", "dj mix",
+                "tiktok", "spotify", "terbaru viral", "lagu santai viral"
+            )
+
             search.initialPage.items
                 .filterIsInstance<StreamInfoItem>()
-                .filter { it.url.isNotBlank() && it.duration > 0 }
+                .filter { item ->
+                    val titleLower = item.name.lowercase()
+                    val uploaderLower = item.uploaderName.orEmpty().lowercase()
+                    val isBlocked = blockedWords.any { titleLower.contains(it) || uploaderLower.contains(it) }
+                    val isSingleSongDuration = item.duration in 45..480
+                    item.url.isNotBlank() && isSingleSongDuration && !isBlocked
+                }
                 .take(limit)
                 .map { item ->
                     val thumb = item.thumbnails.maxByOrNull { it.height * it.width }?.url
@@ -102,6 +121,7 @@ object YoutubeMusicSource {
                 }
         }.getOrElse { emptyList() }
     }
+
 
     suspend fun resolveSongAudioUrl(song: Song): String? = withContext(Dispatchers.IO) {
         if (!needsResolution(song)) return@withContext song.audioUrl
