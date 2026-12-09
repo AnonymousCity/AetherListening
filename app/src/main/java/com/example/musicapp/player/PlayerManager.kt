@@ -618,6 +618,26 @@ object PlayerManager {
         return prefs
     }
 
+    fun saveAccountProfileName(newName: String) {
+        val ctx = appContext ?: return
+        val clean = newName.trim()
+        if (clean.isBlank()) return
+        val accKey = currentAccountKey()
+        accountPrefs()?.edit()?.putString("profile_display_name", clean)?.commit()
+        ctx.getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
+            .edit().putString("display_name_$accKey", clean).putString("display_name", clean).apply()
+        pushLibraryToCloud()
+    }
+
+    fun getAccountProfileName(defaultName: String): String {
+        val ctx = appContext ?: return defaultName
+        val accKey = currentAccountKey()
+        return accountPrefs()?.getString("profile_display_name", null)?.takeIf { it.isNotBlank() }
+            ?: ctx.getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
+                .getString("display_name_$accKey", null)?.takeIf { it.isNotBlank() }
+            ?: defaultName
+    }
+
     fun syncUserLibrary(onSynced: (() -> Unit)? = null) {
         val accKey = currentAccountKey()
         val prefs = accountPrefs() ?: return
@@ -628,12 +648,22 @@ object PlayerManager {
                     if (doc != null && doc.exists()) {
                         val ed = prefs.edit()
                         for ((k, v) in doc.data.orEmpty()) {
-                            if (v is String && (k == "custom_playlist_names" || k == "liked_songs" || k == "best_song_playlist" || k == "wrapped_history" || k.startsWith("playlist_"))) {
+                            if (v is String && (k == "custom_playlist_names" || k == "liked_songs" || k == "best_song_playlist" || k == "wrapped_history" || k == "profile_display_name" || k.startsWith("playlist_"))) {
                                 val localVal = prefs.getString(k, null)
-                                if (localVal.isNullOrBlank() || localVal == "[]") ed.putString(k, v)
+                                if (k == "profile_display_name") {
+                                    if (!v.isNullOrBlank()) ed.putString(k, v)
+                                } else if (localVal.isNullOrBlank() || localVal == "[]") {
+                                    ed.putString(k, v)
+                                }
                             }
                         }
                         ed.apply()
+                        val restoredName = prefs.getString("profile_display_name", null)
+                        if (!restoredName.isNullOrBlank()) {
+                            appContext?.getSharedPreferences("aether_user_prefs", Context.MODE_PRIVATE)
+                                ?.edit()?.putString("display_name_$accKey", restoredName)
+                                ?.putString("display_name", restoredName)?.apply()
+                        }
                         libraryUpdated.postValue(System.currentTimeMillis())
                         onSynced?.invoke()
                     } else pushLibraryToCloud()
