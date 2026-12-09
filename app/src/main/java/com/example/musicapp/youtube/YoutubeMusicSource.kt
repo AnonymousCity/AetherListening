@@ -80,21 +80,15 @@ object YoutubeMusicSource {
         searchSongs("$query topic", 1).firstOrNull()?.audioUrl?.removePrefix(PREFIX)
     }
 
-        suspend fun searchSongs(query: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
+            suspend fun searchSongs(query: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanQuery = query.trim()
-            val search = ServiceList.YouTube.getSearchExtractor(
-                "$cleanQuery official audio",
-                listOf("Music"),
-                ""
-            )
+            val search = ServiceList.YouTube.getSearchExtractor("$cleanQuery official audio")
             search.fetchPage()
 
             val blockedWords = listOf(
-                "live", "replay", "stream", "podcast",
-                "full album", "compilation", "kumpulan", "medley",
-                "mix 1 hour", "1 hour", "2 hours", "nonstop", "dj mix",
-                "tiktok", "spotify", "terbaru viral", "lagu santai viral"
+                "live stream", "livestream", "replay", "podcast",
+                "full album", "1 hour", "2 hours", "3 hours", "nonstop"
             )
 
             search.initialPage.items
@@ -103,8 +97,8 @@ object YoutubeMusicSource {
                     val titleLower = item.name.lowercase()
                     val uploaderLower = item.uploaderName.orEmpty().lowercase()
                     val isBlocked = blockedWords.any { titleLower.contains(it) || uploaderLower.contains(it) }
-                    val isSingleSongDuration = item.duration in 45..480
-                    item.url.isNotBlank() && isSingleSongDuration && !isBlocked
+                    val validDuration = item.duration in 30..720
+                    item.url.isNotBlank() && validDuration && !isBlocked
                 }
                 .take(limit)
                 .map { item ->
@@ -121,6 +115,7 @@ object YoutubeMusicSource {
                 }
         }.getOrElse { emptyList() }
     }
+
 
 
     suspend fun resolveSongAudioUrl(song: Song): String? = withContext(Dispatchers.IO) {
