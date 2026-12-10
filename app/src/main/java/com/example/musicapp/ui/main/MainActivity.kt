@@ -1,12 +1,15 @@
 package com.example.musicapp.ui.main
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
@@ -24,6 +27,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -37,14 +42,13 @@ import com.example.musicapp.databinding.ActivityMainBinding
 import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.ui.login.LoginActivity
 import com.example.musicapp.ui.player.PlayerActivity
-import com.example.musicapp.youtube.YoutubeMusicSource
 import com.example.musicapp.update.UpdateChecker
+import com.example.musicapp.youtube.YoutubeMusicSource
 import com.google.android.material.card.MaterialCardView
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Calendar
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -96,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         PlayerManager.syncUserLibrary {
             runOnUiThread {
                 bindUserInfo()
+                loadGenreRecommendations()
                 if (currentTabIndex == 2) selectTab(2)
             }
         }
@@ -116,9 +121,10 @@ class MainActivity : AppCompatActivity() {
             .getInt("theme_index", 0)
         applyAppTheme(savedTheme)
 
-        loadRealtimeHomeFeeds()
-
-        val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
+        requestNotificationPermissionIfNeeded()
+        checkForAppUpdates()
+        loadGenreRecommendations()
+                val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
         binding.cardHeaderAvatar.setOnClickListener(avatarClick)
         binding.headerUserBox.setOnClickListener(avatarClick)
         binding.rowEditAvatar.setOnClickListener(avatarClick)
@@ -133,31 +139,38 @@ class MainActivity : AppCompatActivity() {
 
         binding.chipAll.setOnClickListener {
             highlightChip(0)
-            loadRealtimeDailyCategory("Top 50 Hits Indonesia & Global", "Top daily playlists · Real-Time")
+            loadGenreRecommendations()
         }
         binding.chipNew.setOnClickListener {
             highlightChip(1)
-            loadRealtimeDailyCategory("New Release Music 2025 2026", "New Releases · Real-Time")
+            loadRealtimeDailyCategory("New Release Music official audio 2025 2026", "Rekomendasi · Rilis Terbaru")
         }
         binding.chipTrending.setOnClickListener {
             highlightChip(2)
-            loadRealtimeDailyCategory("Trending Songs Indonesia", "Trending Now · Real-Time")
+            loadRealtimeDailyCategory("Trending Songs official audio", "Rekomendasi · Sedang Naik")
         }
         binding.chipTop.setOnClickListener {
             highlightChip(3)
-            loadRealtimeDailyCategory("Billboard Hot 100", "Global Top Charts · Real-Time")
+            loadRealtimeDailyCategory("Billboard Hot 100 official audio", "Rekomendasi · Populer")
         }
 
-        val playDiscoverBanner = View.OnClickListener {
+        val playQuickRewindAndMix = View.OnClickListener {
+            val anchor = PlayerManager.currentSong.value ?: PlayerManager.recentHistory.value?.firstOrNull()
             if (realtimeDiscoverWeekly.isNotEmpty()) {
-                PlayerManager.play(realtimeDiscoverWeekly, 0)
-                Toast.makeText(this, "Memutar Discover Weekly Real-Time", Toast.LENGTH_SHORT).show()
+                val combined = if (anchor != null && realtimeDiscoverWeekly.none { it.id == anchor.id }) {
+                    listOf(anchor) + realtimeDiscoverWeekly
+                } else {
+                    realtimeDiscoverWeekly
+                }
+                PlayerManager.play(combined, 0)
+                val (vibe, _) = PlayerManager.getRecommendationQueryForCurrentSong()
+                Toast.makeText(this, "Lanjutkan & Mix · $vibe", Toast.LENGTH_SHORT).show()
             } else {
-                loadRealtimeHomeFeeds()
+                loadGenreRecommendations()
             }
         }
-        binding.cardDiscover.setOnClickListener(playDiscoverBanner)
-        binding.btnBannerPlay.setOnClickListener(playDiscoverBanner)
+        binding.cardDiscover.setOnClickListener(playQuickRewindAndMix)
+        binding.btnBannerPlay.setOnClickListener(playQuickRewindAndMix)
 
         binding.navHomeCard.setOnClickListener { selectTab(0) }
         binding.navSearchCard.setOnClickListener { selectTab(1) }
@@ -201,39 +214,10 @@ class MainActivity : AppCompatActivity() {
             if (currentTabIndex == 2) selectTab(2)
         }
         PlayerManager.recentHistory.observe(this) { history ->
-            if (currentTabIndex == 0 && currentChipIndex == 0 && history.isNotEmpty() && realtimeTopDaily.isEmpty()) {
+            if (currentTabIndex == 0 && currentChipIndex == 0 && realtimeTopDaily.isEmpty() && history.isNotEmpty()) {
                 adapter.submit(history)
             }
         }
-
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(
-                    this,
-                    android.Manifest.permission.POST_NOTIFICATIONS
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                androidx.core.app.ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                    1001
-                )
-            }
-        }
-
-        lifecycleScope.launch {
-            val updateInfo = UpdateChecker.checkForUpdate(this@MainActivity)
-            if (updateInfo != null) {
-                UpdateChecker.showUpdateNotification(this@MainActivity, updateInfo)
-                UpdateChecker.showUpdateDialog(
-                    activity = this@MainActivity,
-                    info = updateInfo,
-                    surfaceColor = colorSurface,
-                    accentColor = colorAccent,
-                    mutedColor = colorMuted
-                )
-            }
-        }
-
 
         binding.miniPlayer.root.setOnClickListener {
             startActivity(Intent(this, PlayerActivity::class.java))
@@ -249,7 +233,13 @@ class MainActivity : AppCompatActivity() {
             binding.miniPlayer.root.visibility = View.VISIBLE
             binding.miniPlayer.tvTitle.text = song.title
             binding.miniPlayer.tvArtist.text = song.artist
-            Glide.with(this).load(song.coverUrl).into(binding.miniPlayer.ivCover)
+            if (!song.coverUrl.isNullOrBlank()) {
+                Glide.with(this).load(song.coverUrl).into(binding.ivBannerCover)
+                Glide.with(this).load(song.coverUrl).into(binding.miniPlayer.ivCover)
+            }
+            if (currentTabIndex == 0 && currentChipIndex == 0) {
+                loadGenreRecommendations()
+            }
         }
         PlayerManager.isPlaying.observe(this) { playing ->
             binding.miniPlayer.btnPlayPause.setImageResource(
@@ -262,35 +252,55 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadRealtimeHomeFeeds() {
-        val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-        val discoverQueries = listOf(
-            "Chill Indie Pop Hits",
-            "Late Night Vibes R&B Soul",
-            "Global Hits Discover Weekly",
-            "Alternative Rock Pop Hits"
-        )
-        val dailyQueries = listOf(
-            "Top 50 Indonesia",
-            "Pop Indonesia & Barat",
-            "Top Daily Hits"
-        )
-
-        val pickedDiscover = discoverQueries[dayOfYear % discoverQueries.size]
-        val pickedDaily = dailyQueries[dayOfYear % dailyQueries.size]
-
-        lifecycleScope.launch {
-            val discoverSongs = YoutubeMusicSource.searchSongs(pickedDiscover, limit = 15)
-            if (discoverSongs.isNotEmpty()) {
-                realtimeDiscoverWeekly = discoverSongs
-                val bannerArt = discoverSongs.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
-                if (!bannerArt.isNullOrBlank()) {
-                    Glide.with(this@MainActivity).load(bannerArt).into(binding.ivBannerCover)
-                }
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
             }
         }
+    }
 
-        loadRealtimeDailyCategory(pickedDaily, "Top daily playlists · Real-Time")
+    private fun checkForAppUpdates() {
+        lifecycleScope.launch {
+            val info = UpdateChecker.checkForUpdate(this@MainActivity)
+            if (info != null) {
+                UpdateChecker.showUpdateNotification(this@MainActivity, info)
+                UpdateChecker.showUpdateDialog(
+                    activity = this@MainActivity,
+                    info = info,
+                    surfaceColor = colorSurface,
+                    accentColor = colorAccent,
+                    mutedColor = colorMuted
+                )
+            }
+        }
+    }
+
+    private fun loadGenreRecommendations() {
+        val (vibeLabel, query) = PlayerManager.getRecommendationQueryForCurrentSong()
+        val anchorSong = PlayerManager.currentSong.value ?: PlayerManager.recentHistory.value?.firstOrNull()
+
+        binding.progressBar.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val rawSongs = YoutubeMusicSource.searchSongs(query, limit = 22)
+            val filtered = rawSongs.filterNot { it.id == anchorSong?.id }.take(20)
+            val finalList = filtered.ifEmpty { rawSongs }
+
+            binding.progressBar.visibility = View.GONE
+            realtimeDiscoverWeekly = finalList
+            realtimeTopDaily = finalList
+
+            val art = anchorSong?.coverUrl?.takeIf { it.isNotBlank() }
+                ?: finalList.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+            if (!art.isNullOrBlank()) {
+                Glide.with(this@MainActivity).load(art).into(binding.ivBannerCover)
+            }
+
+            if (currentTabIndex == 0 && currentChipIndex == 0) {
+                binding.tvSectionTitle.text = "Rekomendasi · $vibeLabel"
+                adapter.submit(finalList)
+            }
+        }
     }
 
     private fun loadRealtimeDailyCategory(query: String, titleLabel: String) {
@@ -759,7 +769,7 @@ class MainActivity : AppCompatActivity() {
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
                 .setTitle("AetherListening v2.3")
-                .setMessage("Pemutar musik dengan Real-Time Discover Weekly, tema dinamis, Live Search Suggestions, dan Smart Synced Lyrics.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setMessage("Pemutar musik dengan Rekomendasi Genre, tema dinamis, Live Search Suggestions, dan Smart Synced Lyrics.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
@@ -1024,7 +1034,10 @@ class MainActivity : AppCompatActivity() {
                 binding.homeHeaderGroup.visibility = View.VISIBLE
                 binding.cardDiscover.visibility = View.VISIBLE
                 binding.searchBoxCard.visibility = View.GONE
-                binding.tvSectionTitle.text = "Top daily playlists · Real-Time"
+                val (vibe, _) = PlayerManager.getRecommendationQueryForCurrentSong()
+                if (currentChipIndex == 0) {
+                    binding.tvSectionTitle.text = "Rekomendasi · $vibe"
+                }
                 adapter.submit(realtimeTopDaily)
             }
             1 -> {
