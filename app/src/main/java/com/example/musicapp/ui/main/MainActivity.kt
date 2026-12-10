@@ -38,6 +38,7 @@ import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.ui.login.LoginActivity
 import com.example.musicapp.ui.player.PlayerActivity
 import com.example.musicapp.youtube.YoutubeMusicSource
+import com.example.musicapp.update.UpdateChecker
 import com.google.android.material.card.MaterialCardView
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Job
