@@ -37,12 +37,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
 import com.example.musicapp.R
+import com.example.musicapp.announcement.AnnouncementManager
 import com.example.musicapp.data.Song
 import com.example.musicapp.databinding.ActivityMainBinding
+import com.example.musicapp.features.ExtraFeaturesManager
 import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.ui.login.LoginActivity
 import com.example.musicapp.ui.player.PlayerActivity
-import com.example.musicapp.update.UpdateChecker
 import com.example.musicapp.youtube.YoutubeMusicSource
 import com.google.android.material.card.MaterialCardView
 import com.google.firebase.auth.FirebaseAuth
@@ -122,9 +123,10 @@ class MainActivity : AppCompatActivity() {
         applyAppTheme(savedTheme)
 
         requestNotificationPermissionIfNeeded()
-        checkForAppUpdates()
+        checkGlobalAnnouncements()
         loadGenreRecommendations()
-                val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
+
+        val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
         binding.cardHeaderAvatar.setOnClickListener(avatarClick)
         binding.headerUserBox.setOnClickListener(avatarClick)
         binding.rowEditAvatar.setOnClickListener(avatarClick)
@@ -251,8 +253,7 @@ class MainActivity : AppCompatActivity() {
                 if (loading) "Memuat stream…" else PlayerManager.currentSong.value?.title.orEmpty()
         }
     }
-
-    private fun requestNotificationPermissionIfNeeded() {
+        private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
@@ -260,18 +261,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkForAppUpdates() {
+    private fun checkGlobalAnnouncements(forceShow: Boolean = false) {
         lifecycleScope.launch {
-            val info = UpdateChecker.checkForUpdate(this@MainActivity)
-            if (info != null) {
-                UpdateChecker.showUpdateNotification(this@MainActivity, info)
-                UpdateChecker.showUpdateDialog(
+            val item = AnnouncementManager.fetchActiveAnnouncement()
+            if (item != null) {
+                AnnouncementManager.showAnnouncementNotification(this@MainActivity, item)
+                AnnouncementManager.showAnnouncementDialog(
                     activity = this@MainActivity,
-                    info = info,
+                    item = item,
                     surfaceColor = colorSurface,
                     accentColor = colorAccent,
-                    mutedColor = colorMuted
+                    mutedColor = colorMuted,
+                    forceShow = forceShow
                 )
+            } else if (forceShow) {
+                Toast.makeText(this@MainActivity, "Belum ada pengumuman aktif saat ini.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -317,6 +321,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
     private fun applyAppTheme(themeIndex: Int) {
         val themes = arrayOf(
             "Tema Gelap Aether · Aksen Neon Lime",
@@ -522,8 +527,7 @@ class MainActivity : AppCompatActivity() {
             suggestionsBox.addView(row)
         }
     }
-
-    private fun showPlaylistManagerDialog() {
+        private fun showPlaylistManagerDialog() {
         val playlists = PlayerManager.getPlaylistNames()
         val likedCount = PlayerManager.getSavedSongs("liked_songs").size
         val items = mutableListOf(
@@ -611,6 +615,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
     private fun showCreatePlaylistFromMainDialog() {
         val input = EditText(this).apply {
             hint = "Masukkan nama playlist baru..."
@@ -710,16 +715,68 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupSettingsActions() {
         binding.setBackup.setOnClickListener {
-            val count = PlayerManager.getPlaylistNames().size
-            val likedCount = PlayerManager.getSavedSongs("liked_songs").size
-            PlayerManager.pushLibraryToCloud()
-            binding.tvBackupSub.text = "Tercadangkan ($count Playlist, $likedCount Disukai)"
-            Toast.makeText(this, "Semua playlist berhasil dicadangkan!", Toast.LENGTH_SHORT).show()
+            val items = arrayOf(
+                "◈  Cadangkan Playlist & Favorit ke Cloud",
+                "♫  Import Lagu dari Spotify",
+                "⟐  Download Paket XAPK (Khusus PC)"
+            )
+            showModernDialog("Cadangkan, Spotify & XAPK PC", items) { i ->
+                when (i) {
+                    0 -> {
+                        val count = PlayerManager.getPlaylistNames().size
+                        val likedCount = PlayerManager.getSavedSongs("liked_songs").size
+                        PlayerManager.pushLibraryToCloud()
+                        binding.tvBackupSub.text = "Tercadangkan ($count Playlist, $likedCount Disukai)"
+                        Toast.makeText(this, "Semua playlist berhasil dicadangkan!", Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> ExtraFeaturesManager.showSpotifyImportDialog(
+                        activity = this,
+                        bgColor = colorBg,
+                        surfaceColor = colorSurface,
+                        accentColor = colorAccent,
+                        mutedColor = colorMuted
+                    ) { importedSongs, plName ->
+                        activePlaylistName = plName
+                        selectTab(2)
+                        adapter.submit(importedSongs)
+                    }
+                    2 -> ExtraFeaturesManager.showPcXapkDialog(
+                        activity = this,
+                        surfaceColor = colorSurface,
+                        accentColor = colorAccent,
+                        mutedColor = colorMuted
+                    )
+                }
+            }
         }
         binding.setGeneral.setOnClickListener {
-            val items = arrayOf("◈  Bahasa Indonesia (Aktif)", "◈  English (US)", "◈  Filter Konten Eksplisit: ON")
+            val items = arrayOf(
+                "◈  Bahasa Indonesia (Aktif)",
+                "◈  English (US)",
+                "♫  Import Lagu dari Spotify",
+                "⟐  Download Paket XAPK (Khusus PC)"
+            )
             showModernDialog("Pengaturan Umum", items) { i ->
-                binding.tvGeneralSub.text = items[i].removePrefix("◈  ")
+                when (i) {
+                    0, 1 -> binding.tvGeneralSub.text = items[i].removePrefix("◈  ")
+                    2 -> ExtraFeaturesManager.showSpotifyImportDialog(
+                        activity = this,
+                        bgColor = colorBg,
+                        surfaceColor = colorSurface,
+                        accentColor = colorAccent,
+                        mutedColor = colorMuted
+                    ) { importedSongs, plName ->
+                        activePlaylistName = plName
+                        selectTab(2)
+                        adapter.submit(importedSongs)
+                    }
+                    3 -> ExtraFeaturesManager.showPcXapkDialog(
+                        activity = this,
+                        surfaceColor = colorSurface,
+                        accentColor = colorAccent,
+                        mutedColor = colorMuted
+                    )
+                }
             }
         }
         binding.setPlayback.setOnClickListener {
@@ -769,11 +826,69 @@ class MainActivity : AppCompatActivity() {
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
                 .setTitle("AetherListening v2.3")
-                .setMessage("Pemutar musik dengan Rekomendasi Genre, tema dinamis, Live Search Suggestions, dan Smart Synced Lyrics.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setMessage("Pemutar musik dengan Rekomendasi Genre, Import Spotify, XAPK PC, dan Pengumuman Resmi.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
             dialog.show()
+        }
+
+        setupAdminAnnouncementCard()
+    }
+
+    private fun setupAdminAnnouncementCard() {
+        val existing = binding.profileContainer.findViewWithTag<View>("admin_announcement_card")
+        if (existing != null) {
+            existing.visibility = if (AnnouncementManager.isCurrentUserAdmin(this)) View.VISIBLE else View.GONE
+            return
+        }
+        if (!AnnouncementManager.isCurrentUserAdmin(this)) return
+
+        val card = MaterialCardView(this).apply {
+            tag = "admin_announcement_card"
+            radius = 48f
+            setCardBackgroundColor(colorSurface)
+            strokeColor = colorAccent
+            strokeWidth = 3
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 24, 0, 16)
+            }
+            setOnClickListener {
+                AnnouncementManager.showAdminComposerDialog(
+                    activity = this@MainActivity,
+                    bgColor = colorBg,
+                    surfaceColor = colorSurface,
+                    accentColor = colorAccent,
+                    mutedColor = colorMuted
+                )
+            }
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 32, 40, 32)
+        }
+        box.addView(TextView(this).apply {
+            text = "◈ ADMIN · KIRIM PENGUMUMAN APLIKASI"
+            setTextColor(colorAccent)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        box.addView(TextView(this).apply {
+            text = "Terautentikasi sebagai ${AnnouncementManager.ADMIN_EMAIL} · Ketuk untuk menulis atau mematikan info global"
+            setTextColor(colorMuted)
+            textSize = 12f
+            setPadding(0, 6, 0, 0)
+        })
+        card.addView(box)
+
+        val logoutParent = binding.btnLogout.parent as? ViewGroup
+        if (logoutParent != null) {
+            val idx = logoutParent.indexOfChild(binding.btnLogout)
+            logoutParent.addView(card, idx.coerceAtLeast(0))
         }
     }
 
@@ -1000,6 +1115,7 @@ class MainActivity : AppCompatActivity() {
             binding.ivHeaderAvatar.setImageResource(R.drawable.ic_app_logo)
             binding.ivProfileAvatar.setImageResource(R.drawable.ic_app_logo)
         }
+        setupAdminAnnouncementCard()
     }
 
     private fun highlightChip(selectedIndex: Int) {
@@ -1071,3 +1187,4 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+   
