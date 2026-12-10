@@ -458,6 +458,41 @@ object PlayerManager {
         }
     }
 
+    fun detectVibeOrGenre(song: Song?): String {
+        if (song == null) return "Pop / Indie"
+        val text = "${song.title} ${song.artist}".lowercase(Locale.ROOT)
+        val galauKeywords = listOf(
+            "galau", "sad", "sedih", "nangis", "luka", "kecewa", "pergi",
+            "sendiri", "sepi", "hujan", "malam", "kenangan", "rindu", "sakit",
+            "broken", "heartbreak", "tears", "cry", "alone", "miss you", "sorry"
+        )
+        return when {
+            galauKeywords.any { text.contains(it) } -> "Galau / Ballad"
+            listOf("rock", "metal", "punk", "grunge", "guitar", "band", "revenge", "alternative", "indie rock").any { text.contains(it) } -> "Rock / Alternative"
+            listOf("lofi", "lo-fi", "chill", "ambient", "synth", "edm", "electronic", "house", "techno", "remix", "nightcore").any { text.contains(it) } -> "Electronic / Lo-Fi"
+            listOf("hip hop", "hip-hop", "rap", "trap", "drill", "beats", "freestyle").any { text.contains(it) } -> "Hip-Hop / Rap"
+            listOf("r&b", "rnb", "soul", "groove", "funk", "slow jam").any { text.contains(it) } -> "R&B / Soul"
+            listOf("jazz", "acoustic", "piano", "instrumental", "classical", "ballad", "folk").any { text.contains(it) } -> "Acoustic / Jazz"
+            listOf("dangdut", "koplo", "campursari", "ambyar", "dj ").any { text.contains(it) } -> "Dangdut / Koplo"
+            else -> "Pop / Indie"
+        }
+    }
+
+    fun getRecommendationQueryForCurrentSong(): Pair<String, String> {
+        val anchor = currentSong.value ?: recentHistory.value?.firstOrNull()
+        val vibe = detectVibeOrGenre(anchor)
+        val query = when (vibe) {
+            "Galau / Ballad" -> "Lagu Galau Sedih Ballad official audio"
+            "Rock / Alternative" -> "Rock Alternative songs official audio"
+            "Electronic / Lo-Fi" -> "Lo-Fi Chill Electronic songs official audio"
+            "Hip-Hop / Rap" -> "Hip-Hop Rap songs official audio"
+            "R&B / Soul" -> "R&B Soul songs official audio"
+            "Acoustic / Jazz" -> "Acoustic Jazz Ballad songs official audio"
+            "Dangdut / Koplo" -> "Lagu Dangdut Koplo official audio"
+            else -> "Pop Indie songs official audio"
+        }
+        return vibe to query
+    }
     fun getAvailableMonths(): List<String> {
         val currentMonth = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
         val set = linkedSetOf(currentMonth)
@@ -512,7 +547,9 @@ object PlayerManager {
         val topArtists = artistCounts.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value }
         val sortedGenres = genreCounts.entries.sortedByDescending { it.value }
         val totalGenreHits = sortedGenres.sumOf { it.value }.coerceAtLeast(1)
-        val genreBreakdown = sortedGenres.take(4).map { it.key to ((it.value * 100) / totalGenreHits).coerceAtLeast(1) }
+        val genreBreakdown = sortedGenres.take(4).map { entry ->
+            entry.key to ((entry.value * 100) / totalGenreHits).coerceAtLeast(1)
+        }
         val topGenre = genreBreakdown.firstOrNull()?.first ?: "Pop / Indie"
         return WrappedSummary(
             periodLabel = if (isYearly) "WRAPPED TAHUN $periodKey" else "WRAPPED BULAN $periodKey",
@@ -578,6 +615,7 @@ object PlayerManager {
             plainLines.mapIndexed { idx, s -> (8000L + idx * stepMs) to s }
         }
     }.getOrDefault(emptyList())
+
     fun setSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
         sleepTimerMinutes.value = minutes
@@ -593,7 +631,6 @@ object PlayerManager {
             appContext?.let { Toast.makeText(it, "Sleep Timer selesai, musik dihentikan", Toast.LENGTH_LONG).show() }
         }
     }
-
     private fun currentAccountKey(): String {
         val ctx = appContext ?: return "guest"
         val fbUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
