@@ -22,7 +22,6 @@ import com.example.musicapp.BuildConfig
 import com.example.musicapp.R
 import com.example.musicapp.data.Song
 import com.example.musicapp.player.PlayerManager
-import com.example.musicapp.youtube.YoutubeMusicSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,12 +32,15 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Duration
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 object ExtraFeaturesManager {
 
-    private val http = OkHttpClient()
+    private val http = OkHttpClient.Builder()
+        .callTimeout(Duration.ofSeconds(6))
+        .build()
 
     fun showSpotifyImportDialog(
         activity: Activity,
@@ -127,15 +129,22 @@ object ExtraFeaturesManager {
             PlayerManager.createCustomPlaylist(playlistName)
             val matchedSongs = mutableListOf<Song>()
 
-            for (q in queries.take(25)) {
-                val found = YoutubeMusicSource.searchSongs(
-                    OfficialMusicFilter.enhanceQuery(q),
-                    limit = 6
-                )
-                val first = OfficialMusicFilter.filterOfficialSongs(found).firstOrNull()
-                if (first != null && matchedSongs.none { it.id == first.id }) {
-                    matchedSongs.add(first)
-                    PlayerManager.addSongToNamedPlaylist(playlistName, first)
+            for (rawLine in queries.take(25)) {
+                val parts = rawLine.split(" - ", " – ", " — ", limit = 2)
+                val trackQuery = if (parts.size == 2) {
+                    val title = parts[0].trim()
+                    val artists = parts[1].split(",", "&", " feat. ", " ft. ")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    ImportedTrackQuery(title = title, artists = artists)
+                } else {
+                    ImportedTrackQuery(title = rawLine.trim(), artists = emptyList())
+                }
+
+                val chosen = AetherPlaylistImporter.resolveOfficialSong(trackQuery, limit = 8)
+                if (chosen != null && matchedSongs.none { it.id == chosen.id }) {
+                    matchedSongs.add(chosen)
+                    PlayerManager.addSongToNamedPlaylist(playlistName, chosen)
                 }
             }
 
@@ -157,9 +166,8 @@ object ExtraFeaturesManager {
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
 
         for (line in lines) {
-            if (line.contains("open.spotify.com", ignoreCase = true)) {
-                val scraped = scrapeSpotifyPageTracks(line)
-                result.addAll(scraped)
+            if (line.contains("spotify.com", ignoreCase = true) || line.startsWith("spotify:", ignoreCase = true)) {
+                result.addAll(scrapeSpotifyPageTracks(line))
             } else {
                 result.add(line)
             }
@@ -169,41 +177,60 @@ object ExtraFeaturesManager {
 
     private fun scrapeSpotifyPageTracks(spotifyUrl: String): List<String> {
         val tracks = linkedSetOf<String>()
-        runCatching {
-            val cleanUrl = spotifyUrl.substringBefore("?")
-            val req = Request.Builder()
-                .url(cleanUrl)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use
-                val html = resp.body?.string().orEmpty()
+        val playlistId = Regex("(?:playlist[:/])([A-Za-z0-9]{10,40})")
+            .find(spotifyUrl)?.groupValues?.getOrNull(1)
 
-                val titleMatch = Regex("<meta\\s+property=\"og:title\"\\s+content=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
-                val descMatch = Regex("<meta\\s+property=\"og:description\"\\s+content=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1).orEmpty()
+        val targets = buildList {
+            val clean = spotifyUrl.substringBefore("?")
+            if (clean.startsWith("http", ignoreCase = true)) add(clean)
+            if (!playlistId.isNullOrBlank()) {
+                add("https://open.spotify.com/embed/playlist/$playlistId")
+                add("https://open.spotify.com/playlist/$playlistId")
+            }
+        }.distinct()
 
-                if (descMatch.isNotBlank()) {
-                    descMatch.split("·", "•", "|", ",")
-                        .map { it.trim() }
-                        .filter { it.length in 3..90 && !it.contains("Listen to", ignoreCase = true) }
-                        .forEach { tracks.add(it) }
-                }
+        for (targetUrl in targets) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(targetUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+                    .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val html = resp.body?.string().orEmpty()
 
-                if (titleMatch.isNotBlank() && tracks.isEmpty()) {
-                    tracks.add(titleMatch.removeSuffix("- song and lyrics by").trim())
-                }
+                    val descMatch = Regex("<meta\\s+(?:property|name)=\"(?:og:description|description)\"\\s+content=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+                        .find(html)?.groupValues?.getOrNull(1).orEmpty()
 
-                Regex("\"name\":\"([^\"]{2,70})\",\"type\":\"track\"").findAll(html).forEach { m ->
-                    val t = m.groupValues[1].trim()
-                    if (t.isNotBlank()) tracks.add(t)
+                    if (descMatch.isNotBlank()) {
+                        val cleanedDesc = descMatch
+                            .replace("&amp;", "&")
+                            .replace("&quot;", "\"")
+                            .replace("&#39;", "'")
+                        cleanedDesc.split("·", "•", "|")
+                            .map { it.trim() }
+                            .filter { part ->
+                                part.length in 3..85 &&
+                                    !part.contains("Listen to", ignoreCase = true) &&
+                                    !part.contains("playlist", ignoreCase = true) &&
+                                    !part.contains("spotify", ignoreCase = true)
+                            }
+                            .forEach { tracks.add(it) }
+                    }
+
+                    Regex("\"name\"\\s*:\\s*\"([^\"]{2,75})\"\\s*,\\s*\"type\"\\s*:\\s*\"track\"")
+                        .findAll(html)
+                        .forEach { m ->
+                            val t = m.groupValues[1].trim()
+                            if (t.isNotBlank()) tracks.add(t)
+                        }
                 }
             }
+            if (tracks.isNotEmpty()) break
         }
         return tracks.toList()
     }
-
     fun showPcXapkDialog(
         activity: Activity,
         surfaceColor: Int,
