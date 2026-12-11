@@ -70,3 +70,11 @@ jobs:
         with:
           name: build-log
           path: build.log
+
+      - name: Print Keystore SHA-1
+        run: |
+        if [ -f "keystore.jks" ]; then
+        keytool -list -v -keystore keystore.jks         -storepass "${{ secrets.KEYSTORE_PASSWORD }}" |    grep -i "SHA1:" || true
+        fi
+        ./gradlew signingReport --console=plain | grep -i "SHA1:" || true
+
