@@ -13,69 +13,77 @@ data class LyricLineItem(
 
 object VocalSyncLyricsHelper {
 
+    private val timeRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]""")
+    private val inlineTagRegex = Regex("""<[^>]+>|\(\d{1,8},\d{1,8}(?:,\d{1,8})?\)""")
+
     fun parseLrcOrPlainText(rawLyrics: String, durationMs: Long): List<LyricLineItem> {
-        val cleanLines = rawLyrics.lines()
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-        if (cleanLines.isEmpty()) return emptyList()
+        val rows = rawLyrics.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (rows.isEmpty()) return emptyList()
 
-        val timeRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
-        val parsed = mutableListOf<LyricLineItem>()
+        val timed = mutableListOf<LyricLineItem>()
+        val untimed = mutableListOf<String>()
 
-        for (line in cleanLines) {
-            val matches = timeRegex.findAll(line).toList()
-            val textOnly = timeRegex.replace(line, "").trim()
-            if (textOnly.isEmpty()) continue
+        for (row in rows) {
+            val matches = timeRegex.findAll(row).toList()
+            val cleanText = timeRegex.replace(row, "")
+                .replace(inlineTagRegex, "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleanText.isEmpty()) continue
 
             if (matches.isNotEmpty()) {
                 for (m in matches) {
                     val min = m.groupValues[1].toLongOrNull() ?: 0L
-                    val sec = m.groupValues[2].toLongOrNull() ?: 0L
-                    val fracRaw = m.groupValues[3]
-                    val msPart = when (fracRaw.length) {
+                    val sec = m.groupValues[2].toLongOrNull()?.takeIf { it in 0L..59L } ?: continue
+                    val frac = m.groupValues[3]
+                    val ms = when (frac.length) {
                         0 -> 0L
-                        1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                        2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                        else -> (fracRaw.take(3).toLongOrNull() ?: 0L)
+                        1 -> (frac.toLongOrNull() ?: 0L) * 100L
+                        2 -> (frac.toLongOrNull() ?: 0L) * 10L
+                        else -> (frac.take(3).toLongOrNull() ?: 0L)
                     }
-                    val totalMs = (min * 60_000L) + (sec * 1_000L) + msPart
-                    parsed.add(LyricLineItem(timeMs = totalMs, text = textOnly))
+                    timed += LyricLineItem(
+                        timeMs = min * 60_000L + sec * 1_000L + ms,
+                        text = cleanText
+                    )
                 }
             } else {
-                parsed.add(LyricLineItem(timeMs = -1L, text = textOnly))
+                untimed += cleanText
             }
         }
 
-        if (parsed.isEmpty()) return emptyList()
-
-        val hasRealTimestamps = parsed.any { it.timeMs >= 0L }
-        if (hasRealTimestamps) {
-            return parsed.filter { it.timeMs >= 0L }.sortedBy { it.timeMs }
+        if (timed.isNotEmpty()) {
+            return timed.sortedBy { it.timeMs }
         }
+        if (untimed.isEmpty()) return emptyList()
 
-        val safeTotalMs = durationMs.coerceAtLeast(150_000L)
-        val estimatedStepMs = (safeTotalMs / parsed.size).coerceIn(1_700L, 4_000L)
-        return parsed.mapIndexed { idx, item ->
-            item.copy(timeMs = idx * estimatedStepMs)
+        val safeDur = durationMs.coerceAtLeast(150_000L)
+        val step = (safeDur / untimed.size).coerceIn(1_800L, 4_000L)
+        return untimed.mapIndexed { i, text ->
+            LyricLineItem(timeMs = i * step, text = text)
         }
     }
 
     fun findActiveIndex(
         lines: List<LyricLineItem>,
         positionMs: Long,
-        userOffsetMs: Long = 0L
+        userOffsetMs: Long = 0L,
+        leadMs: Long = 200L
     ): Int {
         if (lines.isEmpty()) return 0
-        val syncedTimeMs = (positionMs + userOffsetMs + 180L).coerceAtLeast(0L)
-        var activeIndex = 0
-        for (i in lines.indices) {
-            if (syncedTimeMs >= lines[i].timeMs) {
-                activeIndex = i
+        val target = (positionMs + userOffsetMs + leadMs).coerceAtLeast(0L)
+
+        var low = 0
+        var high = lines.lastIndex
+        while (low <= high) {
+            val mid = (low + high).ushr(1)
+            if (lines[mid].timeMs < target) {
+                low = mid + 1
             } else {
-                break
+                high = mid - 1
             }
         }
-        return activeIndex
+        return high.coerceIn(0, lines.lastIndex)
     }
 
     fun startVocalSyncLoop(
@@ -86,7 +94,7 @@ object VocalSyncLyricsHelper {
         offsetMsProvider: () -> Long = { 0L },
         onActiveLineChanged: (Int) -> Unit
     ): Job {
-        var lastIndex = -1
+        var lastIdx = -1
         return scope.launch {
             while (isActive) {
                 if (isPlayingProvider()) {
@@ -97,8 +105,8 @@ object VocalSyncLyricsHelper {
                             positionMs = positionMsProvider(),
                             userOffsetMs = offsetMsProvider()
                         )
-                        if (idx != lastIndex) {
-                            lastIndex = idx
+                        if (idx != lastIdx) {
+                            lastIdx = idx
                             onActiveLineChanged(idx)
                         }
                     }
