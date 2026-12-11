@@ -1,6 +1,9 @@
 package com.example.musicapp.ui.main
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,6 +23,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
@@ -28,6 +32,8 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -36,8 +42,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
+import com.example.musicapp.BuildConfig
 import com.example.musicapp.R
-import com.example.musicapp.announcement.AnnouncementManager
 import com.example.musicapp.data.Song
 import com.example.musicapp.databinding.ActivityMainBinding
 import com.example.musicapp.features.ExtraFeaturesManager
@@ -48,12 +54,25 @@ import com.example.musicapp.ui.player.PlayerActivity
 import com.example.musicapp.youtube.YoutubeMusicSource
 import com.google.android.material.card.MaterialCardView
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.time.Duration
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    private data class ReleaseUpdateInfo(
+        val versionTag: String,
+        val title: String,
+        val notes: String,
+        val downloadUrl: String
+    )
 
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
@@ -74,6 +93,10 @@ class MainActivity : AppCompatActivity() {
     private var colorBanner = Color.parseColor("#C3A6FF")
     private var colorStroke = Color.parseColor("#38D8F54A")
     private val colorMuted = Color.parseColor("#9A93A8")
+
+    private val updateHttpClient = OkHttpClient.Builder()
+        .callTimeout(Duration.ofSeconds(6))
+        .build()
 
     private val galleryLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -124,9 +147,10 @@ class MainActivity : AppCompatActivity() {
         applyAppTheme(savedTheme)
 
         requestNotificationPermissionIfNeeded()
-        checkGlobalAnnouncements()
+        checkAppUpdateOnLaunch()
         loadGenreRecommendations()
-                val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
+
+        val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
         binding.cardHeaderAvatar.setOnClickListener(avatarClick)
         binding.headerUserBox.setOnClickListener(avatarClick)
         binding.rowEditAvatar.setOnClickListener(avatarClick)
@@ -264,25 +288,156 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkGlobalAnnouncements(forceShow: Boolean = false) {
+    private fun checkAppUpdateOnLaunch() {
         lifecycleScope.launch {
-            val item = AnnouncementManager.fetchActiveAnnouncement()
-            if (item != null) {
-                AnnouncementManager.showAnnouncementNotification(this@MainActivity, item)
-                AnnouncementManager.showAnnouncementDialog(
-                    activity = this@MainActivity,
-                    item = item,
-                    surfaceColor = colorSurface,
-                    accentColor = colorAccent,
-                    mutedColor = colorMuted,
-                    forceShow = forceShow
-                )
-            } else if (forceShow) {
-                Toast.makeText(this@MainActivity, "Belum ada pengumuman aktif saat ini.", Toast.LENGTH_SHORT).show()
+            val info = fetchLatestReleaseInfo() ?: return@launch
+            val prefs = getSharedPreferences("aether_update_prefs", Context.MODE_PRIVATE)
+            val notifiedKey = "notified_${info.versionTag}"
+            val dialogKey = "dialog_${info.versionTag}"
+
+            if (!prefs.getBoolean(notifiedKey, false)) {
+                sendUpdateNotification(info)
+                prefs.edit().putBoolean(notifiedKey, true).apply()
+            }
+            if (!prefs.getBoolean(dialogKey, false)) {
+                showUpdateAvailableDialog(info) {
+                    prefs.edit().putBoolean(dialogKey, true).apply()
+                }
             }
         }
     }
 
+    private suspend fun fetchLatestReleaseInfo(): ReleaseUpdateInfo? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/AnonymousCity/AetherListening/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "AetherListening-App")
+                .build()
+            updateHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val tag = json.optString("tag_name", "").trim()
+                val remoteClean = normalizeVersionCode(tag)
+                val localClean = normalizeVersionCode(BuildConfig.VERSION_NAME)
+                if (remoteClean.isBlank() || !isRemoteVersionNewer(remoteClean, localClean)) {
+                    return@use null
+                }
+                ReleaseUpdateInfo(
+                    versionTag = tag,
+                    title = json.optString("name", "").trim().ifBlank { "AetherListening $tag" },
+                    notes = json.optString("body", "").trim()
+                        .ifBlank { "Pembaruan terbaru tersedia di website resmi." },
+                    downloadUrl = json.optString("html_url", "").trim()
+                        .ifBlank { "https://anonymouscity.cv" }
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun sendUpdateNotification(info: ReleaseUpdateInfo) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "aether_updates",
+                "Pembaruan Aplikasi",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Notifikasi saat versi baru AetherListening dirilis"
+            }
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            5050,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notif = NotificationCompat.Builder(this, "aether_updates")
+            .setSmallIcon(R.drawable.ic_app_logo)
+            .setContentTitle("Update Tersedia: ${info.versionTag}")
+            .setContentText("Versi baru AetherListening sudah rilis. Ketuk untuk membuka.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(info.notes))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(this).notify(5050, notif)
+        }
+    }
+
+    private fun showUpdateAvailableDialog(info: ReleaseUpdateInfo, onClosed: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(44, 36, 44, 24)
+        }
+        container.addView(TextView(this).apply {
+            text = "◈ PEMBARUAN TERSEDIA (${info.versionTag})"
+            setTextColor(colorAccent)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, 10)
+        })
+        container.addView(TextView(this).apply {
+            text = info.title
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, 12)
+        })
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.25f).toInt()
+            )
+        }
+        scroll.addView(TextView(this).apply {
+            text = info.notes
+            setTextColor(Color.parseColor("#ECE9F2"))
+            textSize = 13.5f
+        })
+        container.addView(scroll)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(container)
+            .setPositiveButton("Unduh / Buka Web") { _, _ ->
+                onClosed()
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
+                }
+            }
+            .setNegativeButton("Nanti") { _, _ ->
+                onClosed()
+            }
+            .setCancelable(true)
+            .create()
+        styleDialogWindow(dialog)
+        dialog.show()
+    }
+
+    private fun normalizeVersionCode(v: String): String =
+        v.lowercase(Locale.ROOT).removePrefix("v").trim()
+
+    private fun isRemoteVersionNewer(remote: String, local: String): Boolean {
+        val rParts = remote.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
+        val lParts = local.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
+    }
     private fun loadGenreRecommendations() {
         val (vibeLabel, rawQuery) = PlayerManager.getRecommendationQueryForCurrentSong()
         val query = OfficialMusicFilter.enhanceQuery(rawQuery)
@@ -331,6 +486,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
     private fun applyAppTheme(themeIndex: Int) {
         val themes = arrayOf(
             "Tema Gelap Aether · Aksen Neon Lime",
@@ -538,6 +694,7 @@ class MainActivity : AppCompatActivity() {
             suggestionsBox.addView(row)
         }
     }
+
     private fun showPlaylistManagerDialog() {
         val playlists = PlayerManager.getPlaylistNames()
         val likedCount = PlayerManager.getSavedSongs("liked_songs").size
@@ -620,7 +777,7 @@ class MainActivity : AppCompatActivity() {
                 3 -> {
                     selectTab(0)
                     val recent = OfficialMusicFilter.filterOfficialSongs(
-                        PlayerManager.recentHistory.value.orEmpty()
+PlayerManager.recentHistory.value.orEmpty()
                     )
                     binding.tvSectionTitle.text = "↻ Riwayat Putar Terakhir (${recent.size} lagu)"
                     adapter.submit(recent)
@@ -628,7 +785,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
     private fun showCreatePlaylistFromMainDialog() {
         val input = EditText(this).apply {
             hint = "Masukkan nama playlist baru..."
@@ -839,68 +995,11 @@ class MainActivity : AppCompatActivity() {
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
                 .setTitle("AetherListening v2.3")
-                .setMessage("Pemutar musik Official Music dengan Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Pengumuman Resmi.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setMessage("Pemutar musik Official Music dengan Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Info Update Rilis.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
             dialog.show()
-        }
-
-        setupAdminAnnouncementCard()
-    }
-    private fun setupAdminAnnouncementCard() {
-        val existing = binding.profileContainer.findViewWithTag<View>("admin_announcement_card")
-        if (existing != null) {
-            existing.visibility = if (AnnouncementManager.isCurrentUserAdmin(this)) View.VISIBLE else View.GONE
-            return
-        }
-        if (!AnnouncementManager.isCurrentUserAdmin(this)) return
-
-        val card = MaterialCardView(this).apply {
-            tag = "admin_announcement_card"
-            radius = 48f
-            setCardBackgroundColor(colorSurface)
-            strokeColor = colorAccent
-            strokeWidth = 3
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 24, 0, 16)
-            }
-            setOnClickListener {
-                AnnouncementManager.showAdminComposerDialog(
-                    activity = this@MainActivity,
-                    bgColor = colorBg,
-                    surfaceColor = colorSurface,
-                    accentColor = colorAccent,
-                    mutedColor = colorMuted
-                )
-            }
-        }
-
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 32, 40, 32)
-        }
-        box.addView(TextView(this).apply {
-            text = "◈ ADMIN · KIRIM PENGUMUMAN APLIKASI"
-            setTextColor(colorAccent)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        box.addView(TextView(this).apply {
-            text = "Terautentikasi sebagai ${AnnouncementManager.ADMIN_EMAIL} · Ketuk untuk menulis atau mematikan info global"
-            setTextColor(colorMuted)
-            textSize = 12f
-            setPadding(0, 6, 0, 0)
-        })
-        card.addView(box)
-
-        val logoutParent = binding.btnLogout.parent as? ViewGroup
-        if (logoutParent != null) {
-            val idx = logoutParent.indexOfChild(binding.btnLogout)
-            logoutParent.addView(card, idx.coerceAtLeast(0))
         }
     }
 
@@ -1127,7 +1226,6 @@ class MainActivity : AppCompatActivity() {
             binding.ivHeaderAvatar.setImageResource(R.drawable.ic_app_logo)
             binding.ivProfileAvatar.setImageResource(R.drawable.ic_app_logo)
         }
-        setupAdminAnnouncementCard()
     }
 
     private fun highlightChip(selectedIndex: Int) {
