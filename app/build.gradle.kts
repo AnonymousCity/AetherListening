@@ -25,7 +25,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 2
-        versionName = "1.6"
+        versionName = "2.0"
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoId\"")
     }
 
