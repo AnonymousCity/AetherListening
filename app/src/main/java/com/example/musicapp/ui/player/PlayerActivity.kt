@@ -167,12 +167,16 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         bindOptionalViews()
-        hideLegacyTopLyricsPlaceholder()
         PlayerManager.init(this)
         setupLyricsPanel()
         applyPlayerTheme()
         bindControls()
         observePlayerState()
+        hideLegacyTopLyricsPlaceholder()
+        binding.root.post {
+            attachLyricsCardToTopSlot(lyricsCard)
+            hideLegacyTopLyricsPlaceholder()
+        }
     }
 
     private fun bindOptionalViews() {
@@ -239,22 +243,62 @@ class PlayerActivity : AppCompatActivity() {
     private fun hideLegacyTopLyricsPlaceholder() {
         val coverTop = binding.ivCover.top
         fun hideAboveCover(v: View) {
-            if (v === binding.root || v === binding.btnBack) return
+            if (v === binding.root || v === binding.btnBack || v === lyricsCard) return
             if (v is ViewGroup) {
-                for (i in 0 until v.childCount) hideAboveCover(v.getChildAt(i))
+                for (i in 0 until v.childCount) {
+                    hideAboveCover(v.getChildAt(i))
+                }
             }
             if (v is TextView) {
-                val txt = v.text?.toString().orEmpty()
-                val looksLikeTopLyrics = txt.contains("Memuat lirik sinkron", ignoreCase = true) ||
+                val txt = v.text?.toString().orEmpty().trim()
+                val isTopLyricsPlaceholder = txt.contains("Memuat lirik sinkron", ignoreCase = true) ||
                     txt.contains("SYNCED LYRICS", ignoreCase = true) ||
-                    txt.trim() == "..." ||
+                    txt == "..." ||
                     (v !== binding.tvTitle && v !== binding.tvArtist && coverTop > 0 && v.top in 1 until coverTop)
-                if (looksLikeTopLyrics) {
+                if (isTopLyricsPlaceholder) {
                     v.visibility = View.GONE
                 }
             }
         }
-        binding.root.post { hideAboveCover(binding.root) }
+        hideAboveCover(binding.root)
+    }
+
+    private fun attachLyricsCardToTopSlot(card: View) {
+        val coverTop = binding.ivCover.top
+        var targetParent: ViewGroup? = null
+        var insertIndex = 0
+
+        fun findTopSlot(group: ViewGroup) {
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child === card) continue
+                if (child is TextView) {
+                    val txt = child.text?.toString().orEmpty().trim()
+                    if (txt.contains("Memuat lirik sinkron", ignoreCase = true) ||
+                        txt.contains("SYNCED LYRICS", ignoreCase = true) ||
+                        (coverTop > 0 && child.top in 1 until coverTop && child !== binding.btnBack)
+                    ) {
+                        targetParent = group
+                        insertIndex = i
+                        return
+                    }
+                }
+                if (child is ViewGroup) {
+                    findTopSlot(child)
+                    if (targetParent != null) return
+                }
+            }
+        }
+
+        findTopSlot(binding.root as ViewGroup)
+        if (targetParent != null) {
+            (card.parent as? ViewGroup)?.removeView(card)
+            targetParent!!.addView(card, insertIndex.coerceAtMost(targetParent!!.childCount))
+        } else {
+            val rootGroup = binding.root as? ViewGroup ?: return
+            (card.parent as? ViewGroup)?.removeView(card)
+            rootGroup.addView(card, 1.coerceAtMost(rootGroup.childCount))
+        }
     }
     private fun applyPlayerTheme() {
         val themeIndex = getSharedPreferences("aether_user_prefs", MODE_PRIVATE)
@@ -419,6 +463,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         dialog.show()
     }
+
     private fun showQueueDialog() {
         val queue = PlayerManager.queue()
         if (queue.isEmpty()) {
@@ -488,7 +533,6 @@ class PlayerActivity : AppCompatActivity() {
         }
         dialog.show()
     }
-
     private fun observePlayerState() {
         PlayerManager.currentSong.observe(this) { song ->
             if (song == null) return@observe
@@ -553,13 +597,13 @@ class PlayerActivity : AppCompatActivity() {
                 setColor(colorSurface)
                 setStroke(2, colorStroke)
             }
-            setPadding(28, 20, 28, 20)
+            setPadding(28, 18, 28, 18)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.26f).toInt()
+                (resources.displayMetrics.heightPixels * 0.23f).toInt()
             ).apply {
-                topMargin = 12
-                bottomMargin = 12
+                topMargin = 8
+                bottomMargin = 10
             }
         }
 
@@ -569,7 +613,7 @@ class PlayerActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 8 }
+            ).apply { bottomMargin = 6 }
         }
 
         lyricsStatusTv = TextView(this).apply {
@@ -635,20 +679,16 @@ class PlayerActivity : AppCompatActivity() {
 
         lyricsScrollView.addView(lyricsContainer)
         lyricsCard.addView(lyricsScrollView)
-
-        val rootGroup = binding.root as? ViewGroup
-        if (rootGroup != null) {
-            val anchorIndex = btnLyricsView?.let { rootGroup.indexOfChild(it) } ?: -1
-            val idx = if (anchorIndex >= 0) anchorIndex else (rootGroup.childCount - 1).coerceAtLeast(0)
-            rootGroup.addView(lyricsCard, idx)
-        }
+        attachLyricsCardToTopSlot(lyricsCard)
     }
+
     private fun loadVocalLyricsForSong(song: Song) {
         lyricsJob?.cancel()
         currentLyricLines = emptyList()
         currentLyricIndex = -1
         lyricsContainer.removeAllViews()
         lyricsStatusTv.text = "◈ MENCARI LIRIK SINKRON..."
+        hideLegacyTopLyricsPlaceholder()
 
         lyricsJob = lifecycleScope.launch {
             val cleanTitle = song.title
@@ -683,7 +723,7 @@ class PlayerActivity : AppCompatActivity() {
                     setTextColor(colorMuted)
                     textSize = 13.5f
                     gravity = Gravity.CENTER
-                    setPadding(16, 24, 16, 24)
+                    setPadding(16, 20, 16, 20)
                 })
             }
         }
