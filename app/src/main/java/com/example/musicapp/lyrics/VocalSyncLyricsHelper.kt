@@ -53,7 +53,6 @@ object VocalSyncLyricsHelper {
             return parsed.filter { it.timeMs >= 0L }.sortedBy { it.timeMs }
         }
 
-        // Jika teks lirik tidak memiliki timestamp LRC, distribusikan waktu secara alami mengikuti durasi lagu
         val safeTotalMs = durationMs.coerceAtLeast(150_000L)
         val estimatedStepMs = (safeTotalMs / parsed.size).coerceIn(1_700L, 4_000L)
         return parsed.mapIndexed { idx, item ->
@@ -67,10 +66,7 @@ object VocalSyncLyricsHelper {
         userOffsetMs: Long = 0L
     ): Int {
         if (lines.isEmpty()) return 0
-
-        // +180 ms look-ahead agar perpindahan baris pas dengan ketukan vokal penyanyi
         val syncedTimeMs = (positionMs + userOffsetMs + 180L).coerceAtLeast(0L)
-
         var activeIndex = 0
         for (i in lines.indices) {
             if (syncedTimeMs >= lines[i].timeMs) {
