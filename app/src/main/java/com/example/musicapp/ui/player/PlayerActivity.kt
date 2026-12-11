@@ -27,6 +27,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
+import com.example.musicapp.R
 import com.example.musicapp.data.Song
 import com.example.musicapp.databinding.ActivityPlayerBinding
 import com.example.musicapp.features.OfficialMusicFilter
@@ -43,6 +44,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.Duration
 import java.util.Locale
 
 class PlayerActivity : AppCompatActivity() {
@@ -50,7 +52,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayerBinding
     private val handler = Handler(Looper.getMainLooper())
     private val httpClient = OkHttpClient.Builder()
-        .callTimeout(java.time.Duration.ofSeconds(6))
+        .callTimeout(Duration.ofSeconds(6))
         .build()
 
     private var isSeeking = false
@@ -172,8 +174,12 @@ class PlayerActivity : AppCompatActivity() {
         applyPlayerTheme()
         bindControls()
         observePlayerState()
+        showTopCoverArt(PlayerManager.currentSong.value)
         purgeLegacyLyricsViews()
-        binding.root.post { purgeLegacyLyricsViews() }
+        binding.root.post {
+            showTopCoverArt(PlayerManager.currentSong.value)
+            purgeLegacyLyricsViews()
+        }
     }
 
     private fun bindOptionalViews() {
@@ -237,9 +243,38 @@ class PlayerActivity : AppCompatActivity() {
         btnShareView?.text = "⤴ SHARE"
     }
 
+    private fun showTopCoverArt(song: Song?) {
+        val coverView = binding.ivCover
+        coverView.visibility = View.VISIBLE
+        coverView.alpha = 1f
+
+        val params = coverView.layoutParams
+        if (params != null) {
+            val targetSize = (resources.displayMetrics.widthPixels * 0.54f).toInt().coerceAtLeast(300)
+            if (params.height <= 20) {
+                params.height = targetSize
+            }
+            if (params.width <= 20) {
+                params.width = targetSize
+            }
+            coverView.layoutParams = params
+        }
+
+        val url = song?.coverUrl?.takeIf { it.isNotBlank() }
+        if (url != null) {
+            Glide.with(this)
+                .load(url)
+                .placeholder(R.drawable.ic_app_logo)
+                .error(R.drawable.ic_app_logo)
+                .into(coverView)
+        } else {
+            coverView.setImageResource(R.drawable.ic_app_logo)
+        }
+    }
+
     private fun purgeLegacyLyricsViews() {
         fun cleanView(v: View) {
-            if (v === lyricsCard) return
+            if (v === lyricsCard || v === binding.ivCover) return
             if (v is TextView) {
                 val txt = v.text?.toString().orEmpty().trim()
                 val isLegacyPlaceholder = txt.contains("Memuat lirik sinkron", ignoreCase = true) ||
@@ -495,9 +530,7 @@ class PlayerActivity : AppCompatActivity() {
             if (song == null) return@observe
             binding.tvTitle.text = song.title
             binding.tvArtist.text = song.artist
-            if (!song.coverUrl.isNullOrBlank()) {
-                Glide.with(this).load(song.coverUrl).into(binding.ivCover)
-            }
+            showTopCoverArt(song)
             updateLikeIcon(PlayerManager.isLiked(song))
 
             if (activeSongId != song.id) {
@@ -553,7 +586,7 @@ class PlayerActivity : AppCompatActivity() {
             setPadding(12, 8, 12, 8)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.28f).toInt()
+                (resources.displayMetrics.heightPixels * 0.25f).toInt()
             ).apply {
                 topMargin = 4
                 bottomMargin = 6
