@@ -1,6 +1,6 @@
 package com.example.musicapp.ui.player
 
-import android.animation.ObjectAnimator
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -11,7 +11,6 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -56,7 +55,6 @@ class PlayerActivity : AppCompatActivity() {
 
     private var isSeeking = false
     private var lyricsVisible = true
-    private var vinylSpinEnabled = true
     private var activeSongId: String? = null
     private var currentLyricLines: List<LyricLineItem> = emptyList()
     private var currentLyricIndex: Int = -1
@@ -64,7 +62,6 @@ class PlayerActivity : AppCompatActivity() {
     private var lyricsJob: Job? = null
     private var vocalSyncJob: Job? = null
     private var sleepTimerRunnable: Runnable? = null
-    private var vinylAnimator: ObjectAnimator? = null
 
     private var colorBg = Color.parseColor("#0E0B16")
     private var colorAccent = Color.parseColor("#D8F54A")
@@ -75,11 +72,11 @@ class PlayerActivity : AppCompatActivity() {
     private var tvElapsedView: TextView? = null
     private var tvDurationView: TextView? = null
     private var btnQueueView: View? = null
-    private var btnLyricsView: View? = null
-    private var btnLikeView: View? = null
+    private var btnLyricsView: TextView? = null
+    private var btnLikeView: TextView? = null
     private var btnAddPlaylistView: View? = null
     private var btnTimerView: View? = null
-    private var btnVinylView: View? = null
+    private var btnShareView: TextView? = null
 
     private lateinit var lyricsCard: LinearLayout
     private lateinit var lyricsScrollView: ScrollView
@@ -170,9 +167,9 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         bindOptionalViews()
+        hideLegacyTopLyricsPlaceholder()
         PlayerManager.init(this)
         setupLyricsPanel()
-        setupVinylAnimation()
         applyPlayerTheme()
         bindControls()
         observePlayerState()
@@ -202,11 +199,11 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         btnQueueView = byId("btn_queue", "btnQueue")
-        btnLyricsView = byId("btn_lyrics", "btnLyrics")
-        btnLikeView = byId("btn_like", "btnLike")
+        btnLyricsView = byId("btn_lyrics", "btnLyrics") as? TextView
+        btnLikeView = byId("btn_like", "btnLike") as? TextView
         btnAddPlaylistView = byId("btn_add_playlist", "btnAddPlaylist", "btnPlaylist")
         btnTimerView = byId("btn_timer", "btnTimer", "btnSleepTimer")
-        btnVinylView = byId("btn_vinyl", "btnVinyl", "btnVinylMode")
+        btnShareView = byId("btn_vinyl", "btnVinyl", "btnShare", "btn_share") as? TextView
 
         tvElapsedView = (byId("tv_elapsed", "tvElapsed", "tvCurrentTime", "tv_current_time") as? TextView)
             ?: allTextViews.firstOrNull { it.text?.toString()?.trim()?.matches(Regex("\\d+:\\d{2}")) == true }
@@ -215,8 +212,8 @@ class PlayerActivity : AppCompatActivity() {
             ?: allTextViews.lastOrNull { it !== tvElapsedView && it.text?.toString()?.trim()?.matches(Regex("\\d+:\\d{2}")) == true }
 
         if (btnLyricsView == null) {
-            btnLyricsView = allClickable.firstOrNull {
-                it is TextView && it.text?.toString()?.contains("LYRICS", ignoreCase = true) == true
+            btnLyricsView = allTextViews.firstOrNull {
+                it.text?.toString()?.contains("LYRICS", ignoreCase = true) == true
             }
         }
         if (btnAddPlaylistView == null) {
@@ -229,13 +226,36 @@ class PlayerActivity : AppCompatActivity() {
                 it is TextView && it.text?.toString()?.contains("TIMER", ignoreCase = true) == true
             }
         }
-        if (btnVinylView == null) {
-            btnVinylView = allClickable.firstOrNull {
-                it is TextView && it.text?.toString()?.contains("VINYL", ignoreCase = true) == true
+        if (btnShareView == null) {
+            btnShareView = allTextViews.firstOrNull {
+                it.text?.toString()?.contains("VINYL", ignoreCase = true) == true ||
+                    it.text?.toString()?.contains("SHARE", ignoreCase = true) == true
             }
         }
+
+        btnShareView?.text = "⤴ SHARE"
     }
 
+    private fun hideLegacyTopLyricsPlaceholder() {
+        val coverTop = binding.ivCover.top
+        fun hideAboveCover(v: View) {
+            if (v === binding.root || v === binding.btnBack) return
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) hideAboveCover(v.getChildAt(i))
+            }
+            if (v is TextView) {
+                val txt = v.text?.toString().orEmpty()
+                val looksLikeTopLyrics = txt.contains("Memuat lirik sinkron", ignoreCase = true) ||
+                    txt.contains("SYNCED LYRICS", ignoreCase = true) ||
+                    txt.trim() == "..." ||
+                    (v !== binding.tvTitle && v !== binding.tvArtist && coverTop > 0 && v.top in 1 until coverTop)
+                if (looksLikeTopLyrics) {
+                    v.visibility = View.GONE
+                }
+            }
+        }
+        binding.root.post { hideAboveCover(binding.root) }
+    }
     private fun applyPlayerTheme() {
         val themeIndex = getSharedPreferences("aether_user_prefs", MODE_PRIVATE)
             .getInt("theme_index", 0)
@@ -281,6 +301,7 @@ class PlayerActivity : AppCompatActivity() {
             renderLyricLines(currentLyricIndex)
         }
     }
+
     private fun bindControls() {
         binding.btnBack.setOnClickListener { finish() }
         binding.btnPlayPause.setOnClickListener { PlayerManager.toggle() }
@@ -315,17 +336,7 @@ class PlayerActivity : AppCompatActivity() {
 
         btnTimerView?.setOnClickListener { showSleepTimerDialog() }
 
-        btnVinylView?.setOnClickListener {
-            vinylSpinEnabled = !vinylSpinEnabled
-            if (vinylSpinEnabled) {
-                if (PlayerManager.isPlaying.value == true) vinylAnimator?.resume()
-                Toast.makeText(this, "Mode Vinyl aktif", Toast.LENGTH_SHORT).show()
-            } else {
-                vinylAnimator?.pause()
-                binding.ivCover.rotation = 0f
-                Toast.makeText(this, "Mode Vinyl dimatikan", Toast.LENGTH_SHORT).show()
-            }
-        }
+        btnShareView?.setOnClickListener { shareCurrentSong() }
 
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -352,14 +363,25 @@ class PlayerActivity : AppCompatActivity() {
         })
     }
 
-    private fun setupVinylAnimation() {
-        vinylAnimator = ObjectAnimator.ofFloat(binding.ivCover, View.ROTATION, 0f, 360f).apply {
-            duration = 9_000L
-            repeatCount = ObjectAnimator.INFINITE
-            interpolator = LinearInterpolator()
+    private fun shareCurrentSong() {
+        val song = PlayerManager.currentSong.value
+        if (song == null) {
+            Toast.makeText(this, "Tidak ada lagu yang sedang diputar", Toast.LENGTH_SHORT).show()
+            return
         }
-        if (PlayerManager.isPlaying.value == true && vinylSpinEnabled) {
-            vinylAnimator?.start()
+        val shareText = buildString {
+            append("Lagi dengerin \"${song.title}\" — ${song.artist} di AetherListening.")
+            append("\nhttps://anonymouscity.cv")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${song.title} — ${song.artist}")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(intent, "Bagikan Lagu"))
+        }.onFailure {
+            Toast.makeText(this, "Gagal membuka menu bagikan", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -397,7 +419,6 @@ class PlayerActivity : AppCompatActivity() {
         }
         dialog.show()
     }
-
     private fun showQueueDialog() {
         val queue = PlayerManager.queue()
         if (queue.isEmpty()) {
@@ -467,6 +488,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         dialog.show()
     }
+
     private fun observePlayerState() {
         PlayerManager.currentSong.observe(this) { song ->
             if (song == null) return@observe
@@ -497,15 +519,8 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnPlayPause.setImageResource(
                 if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
             )
-            if (playing) {
-                if (vinylSpinEnabled) {
-                    if (vinylAnimator?.isStarted != true) vinylAnimator?.start() else vinylAnimator?.resume()
-                }
-                if (currentLyricLines.isNotEmpty()) {
-                    ensureVocalSyncLoopStarted()
-                }
-            } else {
-                vinylAnimator?.pause()
+            if (playing && currentLyricLines.isNotEmpty()) {
+                ensureVocalSyncLoopStarted()
             }
         }
 
@@ -523,7 +538,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateLikeIcon(liked: Boolean) {
-        (btnLikeView as? TextView)?.apply {
+        btnLikeView?.apply {
             text = if (liked) "♥" else "♡"
             setTextColor(if (liked) Color.parseColor("#FF5C8A") else Color.WHITE)
         }
@@ -541,7 +556,7 @@ class PlayerActivity : AppCompatActivity() {
             setPadding(28, 20, 28, 20)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.25f).toInt()
+                (resources.displayMetrics.heightPixels * 0.26f).toInt()
             ).apply {
                 topMargin = 12
                 bottomMargin = 12
@@ -745,7 +760,7 @@ class PlayerActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                     setPadding(10, 10, 10, 10)
                     setOnClickListener {
-                        PlayerManager.seekTo((item.timeMs - 180L).coerceAtLeast(0L))
+                        PlayerManager.seekTo((item.timeMs - 200L).coerceAtLeast(0L))
                         renderLyricLines(index)
                     }
                 }
@@ -788,7 +803,6 @@ class PlayerActivity : AppCompatActivity() {
         vocalSyncJob?.cancel()
         sleepTimerRunnable?.let { handler.removeCallbacks(it) }
         handler.removeCallbacks(progressRunnable)
-        vinylAnimator?.cancel()
         super.onDestroy()
     }
 
