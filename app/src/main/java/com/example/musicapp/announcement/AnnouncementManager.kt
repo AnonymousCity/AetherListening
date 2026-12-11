@@ -50,7 +50,7 @@ object AnnouncementManager {
     private const val CHANNEL_ID = "aether_announcements"
     private const val COLLECTION = "aether_app_config"
     private const val DOC_ID = "global_announcement"
-    const val ADMIN_EMAIL = "flarettaroleplay@gmail.com"
+    const val ADMIN_EMAIL = "rakanalfiansyah2008@gmail.com"
 
     fun isCurrentUserAdmin(context: Context): Boolean {
         val fbEmail = runCatching { FirebaseAuth.getInstance().currentUser?.email }.getOrNull()
