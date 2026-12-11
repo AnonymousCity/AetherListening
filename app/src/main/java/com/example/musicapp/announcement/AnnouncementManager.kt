@@ -376,9 +376,14 @@ object AnnouncementManager {
             .addOnSuccessListener {
                 Toast.makeText(context, "Pengumuman berhasil dikirim ke semua pengguna!", Toast.LENGTH_SHORT).show()
             }
-            .addOnFailureListener {
-                Toast.makeText(context, "Gagal mengirim pengumuman. Cek koneksi/rules Firestore.", Toast.LENGTH_SHORT).show()
+             .addOnFailureListener { e ->
+                Toast.makeText(
+                    context,
+                    "Gagal kirim: ${e.localizedMessage ?: "Cek sesi login Firebase Auth & rules Firestore"}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
+
     }
 
     private fun disableAnnouncement(context: Context) {
