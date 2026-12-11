@@ -73,8 +73,12 @@ jobs:
 
       - name: Print Keystore SHA-1
         run: |
-        if [ -f "keystore.jks" ]; then
-        keytool -list -v -keystore keystore.jks         -storepass "${{ secrets.KEYSTORE_PASSWORD }}" |    grep -i "SHA1:" || true
-        fi
-        ./gradlew signingReport --console=plain | grep -i "SHA1:" || true
-
+          if [ -f "$RUNNER_TEMP/musicapp.jks" ] && [ -n "${{ secrets.KEYSTORE_PASSWORD }}" ]; then
+            keytool -list -v -keystore "$RUNNER_TEMP/musicapp.jks" -storepass "${{ secrets.KEYSTORE_PASSWORD }}" | grep -i "SHA1:" || true
+          fi
+          if [ -d "MusicApp" ]; then
+            (cd MusicApp && ./gradlew signingReport --console=plain | grep -i "SHA1:" || true)
+          else
+            ./gradlew signingReport --console=plain | grep -i "SHA1:" || true
+          fi
+          
