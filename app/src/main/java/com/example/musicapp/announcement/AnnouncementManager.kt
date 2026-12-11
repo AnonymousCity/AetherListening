@@ -359,15 +359,6 @@ object AnnouncementManager {
 
     private fun publishAnnouncement(context: Context, title: String, message: String) {
         val fbUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-        if (fbUser == null) {
-            Toast.makeText(
-                context,
-                "Sesi Firebase Auth belum aktif. Login ulang memakai akun ${ADMIN_EMAIL} via Firebase Auth.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
         val now = System.currentTimeMillis()
         val dateStr = SimpleDateFormat("dd MMM yyyy · HH:mm", Locale("id", "ID")).format(Date(now))
         val payload = mapOf(
@@ -376,7 +367,8 @@ object AnnouncementManager {
             "message" to message,
             "date_label" to dateStr,
             "active" to true,
-            "author" to (fbUser.email ?: ADMIN_EMAIL)
+            "author" to (fbUser?.email ?: ADMIN_EMAIL),
+            "auth_active" to (fbUser != null)
         )
         FirebaseFirestore.getInstance()
             .collection(COLLECTION)
@@ -388,7 +380,7 @@ object AnnouncementManager {
             .addOnFailureListener { e ->
                 Toast.makeText(
                     context,
-                    "Gagal kirim: ${e.localizedMessage ?: "Cek rules Firestore & login Firebase Auth"}",
+                    "Gagal kirim: ${e.localizedMessage ?: "Cek rules Firestore & Publish"}",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -396,19 +388,25 @@ object AnnouncementManager {
 
     private fun disableAnnouncement(context: Context) {
         val fbUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
-        if (fbUser == null) {
-            Toast.makeText(context, "Login Firebase Auth dulu sebagai admin.", Toast.LENGTH_SHORT).show()
-            return
-        }
         FirebaseFirestore.getInstance()
             .collection(COLLECTION)
             .document(DOC_ID)
-            .set(mapOf("active" to false), SetOptions.merge())
+            .set(
+                mapOf(
+                    "active" to false,
+                    "author" to (fbUser?.email ?: ADMIN_EMAIL)
+                ),
+                SetOptions.merge()
+            )
             .addOnSuccessListener {
                 Toast.makeText(context, "Pengumuman aktif telah dimatikan.", Toast.LENGTH_SHORT).show()
             }
             .addOnFailureListener { e ->
-                Toast.makeText(context, "Gagal menonaktifkan: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    "Gagal menonaktifkan: ${e.localizedMessage ?: "Cek rules Firestore"}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
     }
 
