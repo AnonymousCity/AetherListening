@@ -41,6 +41,7 @@ import com.example.musicapp.announcement.AnnouncementManager
 import com.example.musicapp.data.Song
 import com.example.musicapp.databinding.ActivityMainBinding
 import com.example.musicapp.features.ExtraFeaturesManager
+import com.example.musicapp.features.OfficialMusicFilter
 import com.example.musicapp.player.PlayerManager
 import com.example.musicapp.ui.login.LoginActivity
 import com.example.musicapp.ui.player.PlayerActivity
@@ -125,8 +126,7 @@ class MainActivity : AppCompatActivity() {
         requestNotificationPermissionIfNeeded()
         checkGlobalAnnouncements()
         loadGenreRecommendations()
-
-        val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
+                val avatarClick = View.OnClickListener { showAvatarPickerDialog() }
         binding.cardHeaderAvatar.setOnClickListener(avatarClick)
         binding.headerUserBox.setOnClickListener(avatarClick)
         binding.rowEditAvatar.setOnClickListener(avatarClick)
@@ -197,9 +197,10 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.results.collect { songs ->
-                    searchResultsCache = songs
+                    val officialSongs = OfficialMusicFilter.filterOfficialSongs(songs)
+                    searchResultsCache = officialSongs
                     if (currentTabIndex == 1) {
-                        adapter.submit(songs)
+                        adapter.submit(officialSongs)
                     }
                 }
             }
@@ -216,8 +217,9 @@ class MainActivity : AppCompatActivity() {
             if (currentTabIndex == 2) selectTab(2)
         }
         PlayerManager.recentHistory.observe(this) { history ->
-            if (currentTabIndex == 0 && currentChipIndex == 0 && realtimeTopDaily.isEmpty() && history.isNotEmpty()) {
-                adapter.submit(history)
+            val officialHistory = OfficialMusicFilter.filterOfficialSongs(history)
+            if (currentTabIndex == 0 && currentChipIndex == 0 && realtimeTopDaily.isEmpty() && officialHistory.isNotEmpty()) {
+                adapter.submit(officialHistory)
             }
         }
 
@@ -253,7 +255,8 @@ class MainActivity : AppCompatActivity() {
                 if (loading) "Memuat stream…" else PlayerManager.currentSong.value?.title.orEmpty()
         }
     }
-        private fun requestNotificationPermissionIfNeeded() {
+
+    private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
@@ -281,14 +284,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadGenreRecommendations() {
-        val (vibeLabel, query) = PlayerManager.getRecommendationQueryForCurrentSong()
+        val (vibeLabel, rawQuery) = PlayerManager.getRecommendationQueryForCurrentSong()
+        val query = OfficialMusicFilter.enhanceQuery(rawQuery)
         val anchorSong = PlayerManager.currentSong.value ?: PlayerManager.recentHistory.value?.firstOrNull()
 
         binding.progressBar.visibility = View.VISIBLE
         lifecycleScope.launch {
-            val rawSongs = YoutubeMusicSource.searchSongs(query, limit = 22)
-            val filtered = rawSongs.filterNot { it.id == anchorSong?.id }.take(20)
-            val finalList = filtered.ifEmpty { rawSongs }
+            val rawSongs = YoutubeMusicSource.searchSongs(query, limit = 28)
+            val filtered = OfficialMusicFilter.filterOfficialSongs(rawSongs)
+                .filterNot { it.id == anchorSong?.id }
+                .take(20)
+            val finalList = filtered.ifEmpty { OfficialMusicFilter.filterOfficialSongs(rawSongs) }
 
             binding.progressBar.visibility = View.GONE
             realtimeDiscoverWeekly = finalList
@@ -310,18 +316,21 @@ class MainActivity : AppCompatActivity() {
     private fun loadRealtimeDailyCategory(query: String, titleLabel: String) {
         binding.progressBar.visibility = View.VISIBLE
         lifecycleScope.launch {
-            val songs = YoutubeMusicSource.searchSongs(query, limit = 20)
+            val songs = YoutubeMusicSource.searchSongs(
+                OfficialMusicFilter.enhanceQuery(query),
+                limit = 28
+            )
+            val officialOnly = OfficialMusicFilter.filterOfficialSongs(songs).take(20)
             binding.progressBar.visibility = View.GONE
-            if (songs.isNotEmpty()) {
-                realtimeTopDaily = songs
+            if (officialOnly.isNotEmpty()) {
+                realtimeTopDaily = officialOnly
                 if (currentTabIndex == 0) {
                     binding.tvSectionTitle.text = titleLabel
-                    adapter.submit(songs)
+                    adapter.submit(officialOnly)
                 }
             }
         }
     }
-
     private fun applyAppTheme(themeIndex: Int) {
         val themes = arrayOf(
             "Tema Gelap Aether · Aksen Neon Lime",
@@ -444,8 +453,8 @@ class MainActivity : AppCompatActivity() {
                 suggestionsBox.visibility = View.GONE
                 val q = v.text.toString().trim()
                 if (q.isNotEmpty()) {
-                    binding.tvSectionTitle.text = "Hasil Pencarian · \"$q\""
-                    viewModel.search(q)
+                    binding.tvSectionTitle.text = "Official Music · \"$q\""
+                    viewModel.search(OfficialMusicFilter.enhanceQuery(q))
                 }
                 true
             } else false
@@ -473,11 +482,13 @@ class MainActivity : AppCompatActivity() {
     private fun renderSuggestionRows(items: List<String>) {
         val blockedSuggestions = listOf(
             "album", "albums", "full", "ranked", "completos",
-            "chronological", "hours", "dj", "playlist", "mix"
+            "chronological", "hours", "dj", "playlist", "mix",
+            "cover", "remix", "sped up", "slowed", "live", "karaoke"
         )
         val filtered = items.filterNot { s ->
             val lower = s.lowercase()
-            blockedSuggestions.any { lower.contains(it) }
+            blockedSuggestions.any { lower.contains(it) } ||
+                Regex("[\u4e00-\u9fff]").containsMatchIn(lower)
         }
 
         suggestionsBox.removeAllViews()
@@ -495,8 +506,8 @@ class MainActivity : AppCompatActivity() {
                     binding.etSearch.setText(text)
                     binding.etSearch.setSelection(text.length)
                     suggestionsBox.visibility = View.GONE
-                    binding.tvSectionTitle.text = "Hasil Pencarian · \"$text\""
-                    viewModel.search(text)
+                    binding.tvSectionTitle.text = "Official Music · \"$text\""
+                    viewModel.search(OfficialMusicFilter.enhanceQuery(text))
                 }
             }
             val iconTv = TextView(this).apply {
@@ -527,7 +538,7 @@ class MainActivity : AppCompatActivity() {
             suggestionsBox.addView(row)
         }
     }
-        private fun showPlaylistManagerDialog() {
+    private fun showPlaylistManagerDialog() {
         val playlists = PlayerManager.getPlaylistNames()
         val likedCount = PlayerManager.getSavedSongs("liked_songs").size
         val items = mutableListOf(
@@ -608,7 +619,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 3 -> {
                     selectTab(0)
-                    val recent = PlayerManager.recentHistory.value.orEmpty()
+                    val recent = OfficialMusicFilter.filterOfficialSongs(
+                        PlayerManager.recentHistory.value.orEmpty()
+                    )
                     binding.tvSectionTitle.text = "↻ Riwayat Putar Terakhir (${recent.size} lagu)"
                     adapter.submit(recent)
                 }
@@ -782,13 +795,13 @@ class MainActivity : AppCompatActivity() {
         binding.setPlayback.setOnClickListener {
             val cfLabel = if (PlayerManager.isCrossfadeEnabled()) "ON" else "OFF"
             val qualities = arrayOf(
-                "◉  Audio Streaming (Opus · 160 kbps)",
+                "◉  Official Music Only (Aktif Otomatis)",
                 "◈  Toggle Crossfade Halus (Saat ini: $cfLabel)",
                 "↻  Riwayat Putar Terakhir & Kelola Playlist"
             )
             showModernDialog("Pemutaran & Kualitas Audio", qualities) { i ->
                 when (i) {
-                    0 -> binding.tvPlaybackSub.text = qualities[0].removePrefix("◉  ")
+                    0 -> binding.tvPlaybackSub.text = "Official Music Only · Smart Equalizer"
                     1 -> {
                         val nextState = !PlayerManager.isCrossfadeEnabled()
                         PlayerManager.setCrossfadeEnabled(nextState)
@@ -810,7 +823,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.setLyrics.setOnClickListener {
-            val sources = arrayOf("≡  Sumber: BiniLyrics & LRCLIB (Smart Duration Sync)", "≡  Ukuran Teks Lirik: Besar (25sp)", "≡  Auto-Intro MV Delay Compensation: Aktif")
+            val sources = arrayOf("≡  Vocal Sync Real-Time (100ms + Look-Ahead)", "≡  Ukuran Teks Lirik: Besar (25sp)", "≡  Auto-Intro MV Delay Compensation: Aktif")
             showModernDialog("Pengaturan Lirik", sources) { i ->
                 binding.tvLyricsSub.text = sources[i].removePrefix("≡  ")
             }
@@ -826,7 +839,7 @@ class MainActivity : AppCompatActivity() {
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
                 .setTitle("AetherListening v2.3")
-                .setMessage("Pemutar musik dengan Rekomendasi Genre, Import Spotify, XAPK PC, dan Pengumuman Resmi.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setMessage("Pemutar musik Official Music dengan Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Pengumuman Resmi.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
@@ -835,7 +848,6 @@ class MainActivity : AppCompatActivity() {
 
         setupAdminAnnouncementCard()
     }
-
     private fun setupAdminAnnouncementCard() {
         val existing = binding.profileContainer.findViewWithTag<View>("admin_announcement_card")
         if (existing != null) {
@@ -1162,7 +1174,7 @@ class MainActivity : AppCompatActivity() {
                 binding.homeHeaderGroup.visibility = View.VISIBLE
                 binding.cardDiscover.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.VISIBLE
-                binding.tvSectionTitle.text = "Cari Lagu, Artis, atau Album"
+                binding.tvSectionTitle.text = "Cari Official Music"
                 adapter.submit(searchResultsCache.ifEmpty { realtimeTopDaily })
                 binding.etSearch.requestFocus()
             }
@@ -1187,4 +1199,3 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
-   
