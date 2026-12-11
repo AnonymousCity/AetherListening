@@ -34,7 +34,6 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var session: SessionManager
     private var auth: FirebaseAuth? = null
 
-    // Launcher untuk menampilkan popup pemilih akun Google bawaan Android
     private val accountPickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -47,10 +46,10 @@ class LoginActivity : AppCompatActivity() {
                 .replaceFirstChar { it.uppercase() }
 
             val pickedUser = AppUser(
-                uid = email,
+                uid = auth?.currentUser?.uid ?: email,
                 displayName = nameFromEmail,
                 email = email,
-                photoUrl = null,
+                photoUrl = auth?.currentUser?.photoUrl?.toString(),
             )
             saveUserAndProceed(pickedUser)
         } else {
@@ -67,7 +66,6 @@ class LoginActivity : AppCompatActivity() {
         session = SessionManager.get(this)
         auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
 
-        // Jika datang dari tombol "Keluar" (force_login = true), jangan auto-skip
         val forceLogin = intent.getBooleanExtra("force_login", false)
         if (!forceLogin && session.isGoogleLoggedIn()) {
             proceedToMain()
@@ -93,7 +91,6 @@ class LoginActivity : AppCompatActivity() {
             getString(com.example.musicapp.R.string.default_web_client_id)
         }.getOrDefault("")
 
-        // Jika Web Client ID masih dummy, langsung buka popup pemilih akun Google sistem Android
         if (webClientId.isBlank() ||
             webClientId.contains("dummy", ignoreCase = true) ||
             webClientId.contains("YOUR_", ignoreCase = true) ||
@@ -107,7 +104,6 @@ class LoginActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                // Bersihkan state auto-select agar selalu memunculkan daftar pilihan akun
                 runCatching {
                     credentialManager.clearCredentialState(ClearCredentialStateRequest())
                 }
@@ -139,9 +135,6 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Membuka dialog pemilih akun Google resmi milik sistem Android (tanpa kendala SHA-1).
-     */
     @Suppress("DEPRECATION")
     private fun openSystemGoogleAccountPicker() {
         runCatching {
@@ -167,10 +160,12 @@ class LoginActivity : AppCompatActivity() {
             openSystemGoogleAccountPicker()
             return
         }
+
+        val email = credential.id
         val user = AppUser(
-            uid = credential.id,
-            displayName = credential.displayName ?: credential.id.substringBefore("@"),
-            email = credential.id,
+            uid = email,
+            displayName = credential.displayName ?: email.substringBefore("@"),
+            email = email,
             photoUrl = credential.profilePictureUri?.toString(),
         )
 
@@ -182,8 +177,23 @@ class LoginActivity : AppCompatActivity() {
 
         val firebaseCredential = GoogleAuthProvider.getCredential(credential.idToken, null)
         firebaseAuth.signInWithCredential(firebaseCredential)
-            .addOnCompleteListener {
-                saveUserAndProceed(user)
+            .addOnCompleteListener { task ->
+                binding.btnGoogleSignIn.isEnabled = true
+                if (task.isSuccessful) {
+                    val signedInUser = user.copy(
+                        uid = firebaseAuth.currentUser?.uid ?: user.uid,
+                        photoUrl = firebaseAuth.currentUser?.photoUrl?.toString() ?: user.photoUrl
+                    )
+                    saveUserAndProceed(signedInUser)
+                } else {
+                    Log.w(TAG, "Firebase signInWithCredential gagal", task.exception)
+                    Toast.makeText(
+                        this,
+                        "Login Firebase Auth gagal: ${task.exception?.localizedMessage ?: "Cek SHA-1 & Google Sign-In"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    saveUserAndProceed(user)
+                }
             }
     }
 
