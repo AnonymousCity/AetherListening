@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Environment
@@ -53,10 +54,10 @@ object ExtraFeaturesManager {
         }
 
         container.addView(TextView(activity).apply {
-            text = "◈ IMPORT LAGU DARI SPOTIFY"
+            text = "◈ IMPORT LAGU DARI SPOTIFY (OFFICIAL MUSIC)"
             setTextColor(accentColor)
             textSize = 12f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTypeface(typeface, Typeface.BOLD)
             setPadding(0, 0, 0, 8)
         })
 
@@ -68,7 +69,7 @@ object ExtraFeaturesManager {
         })
 
         val etInput = EditText(activity).apply {
-            hint = "https://open.spotify.com/playlist/...\natau:\nStarboy - The Weeknd\nHujan - Tedjo"
+            hint = "https://open.spotify.com/playlist/...\natau:\nAbout You - The 1975\nHujan - Tedjo"
             setTextColor(Color.WHITE)
             setHintTextColor(mutedColor)
             minLines = 4
@@ -114,7 +115,7 @@ object ExtraFeaturesManager {
         rawInput: String,
         onImported: (List<Song>, String) -> Unit
     ) {
-        Toast.makeText(activity, "Mengambil & mencocokkan lagu Spotify...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "Mengambil & mencocokkan lagu Official dari Spotify...", Toast.LENGTH_SHORT).show()
         CoroutineScope(Dispatchers.Main).launch {
             val queries = withContext(Dispatchers.IO) { extractQueriesFromSpotifyInput(rawInput) }
             if (queries.isEmpty()) {
@@ -127,8 +128,11 @@ object ExtraFeaturesManager {
             val matchedSongs = mutableListOf<Song>()
 
             for (q in queries.take(25)) {
-                val found = YoutubeMusicSource.searchSongs(q, limit = 1)
-                val first = found.firstOrNull()
+                val found = YoutubeMusicSource.searchSongs(
+                    OfficialMusicFilter.enhanceQuery(q),
+                    limit = 6
+                )
+                val first = OfficialMusicFilter.filterOfficialSongs(found).firstOrNull()
                 if (first != null && matchedSongs.none { it.id == first.id }) {
                     matchedSongs.add(first)
                     PlayerManager.addSongToNamedPlaylist(playlistName, first)
@@ -138,12 +142,12 @@ object ExtraFeaturesManager {
             if (matchedSongs.isNotEmpty()) {
                 Toast.makeText(
                     activity,
-                    "Berhasil import ${matchedSongs.size} lagu ke \"$playlistName\"!",
+                    "Berhasil import ${matchedSongs.size} lagu Official ke \"$playlistName\"!",
                     Toast.LENGTH_LONG
                 ).show()
                 onImported(matchedSongs, playlistName)
             } else {
-                Toast.makeText(activity, "Lagu Spotify tidak ditemukan di katalog.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "Lagu Official Spotify tidak ditemukan.", Toast.LENGTH_SHORT).show()
             }
         }
     }
