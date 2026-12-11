@@ -1,6 +1,5 @@
 package com.example.musicapp.ui.player
 
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -25,16 +25,16 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
-import com.example.musicapp.R
 import com.example.musicapp.data.Song
 import com.example.musicapp.databinding.ActivityPlayerBinding
 import com.example.musicapp.features.OfficialMusicFilter
 import com.example.musicapp.lyrics.LyricLineItem
 import com.example.musicapp.lyrics.VocalSyncLyricsHelper
 import com.example.musicapp.player.PlayerManager
-import com.example.musicapp.youtube.YoutubeMusicSource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -63,22 +63,62 @@ class PlayerActivity : AppCompatActivity() {
     private var colorStroke = Color.parseColor("#38D8F54A")
     private val colorMuted = Color.parseColor("#9A93A8")
 
+    private var tvElapsedView: TextView? = null
+    private var tvDurationView: TextView? = null
+    private var btnQueueView: View? = null
+    private var btnLyricsView: TextView? = null
+    private var btnLikeView: TextView? = null
+    private var btnAddPlaylistView: View? = null
+
     private lateinit var lyricsCard: LinearLayout
     private lateinit var lyricsScrollView: ScrollView
     private lateinit var lyricsContainer: LinearLayout
     private lateinit var lyricsStatusTv: TextView
     private lateinit var lyricOffsetTv: TextView
 
+    private fun currentPosMs(): Long {
+        val fromLiveData = runCatching {
+            val field = PlayerManager::class.java.getDeclaredField("positionMs")
+            field.isAccessible = true
+            (field.get(PlayerManager) as? androidx.lifecycle.LiveData<*>)?.value as? Long
+        }.getOrNull()
+        if (fromLiveData != null && fromLiveData > 0L) return fromLiveData
+
+        val fromExo = runCatching {
+            val field = PlayerManager::class.java.getDeclaredField("exoPlayer")
+            field.isAccessible = true
+            val player = field.get(PlayerManager)
+            player?.javaClass?.getMethod("currentPosition")?.invoke(player) as? Long
+                ?: player?.javaClass?.getMethod("getCurrentPosition")?.invoke(player) as? Long
+        }.getOrNull()
+        return fromExo ?: (binding.seekBar.progress.toLong())
+    }
+
+    private fun currentDurMs(): Long {
+        val fromLive = PlayerManager.durationMs.value ?: 0L
+        if (fromLive > 0L) return fromLive
+
+        val fromExo = runCatching {
+            val field = PlayerManager::class.java.getDeclaredField("exoPlayer")
+            field.isAccessible = true
+            val player = field.get(PlayerManager)
+            val d = player?.javaClass?.getMethod("duration")?.invoke(player) as? Long
+                ?: player?.javaClass?.getMethod("getDuration")?.invoke(player) as? Long
+                ?: 0L
+            if (d > 0L) d else 0L
+        }.getOrNull() ?: 0L
+        return fromExo
+    }
     private val progressRunnable = object : Runnable {
         override fun run() {
             if (!isSeeking) {
-                val dur = PlayerManager.durationMs()
-                val pos = PlayerManager.currentPositionMs()
-                if (dur > 0) {
+                val dur = currentDurMs()
+                val pos = currentPosMs()
+                if (dur > 0L) {
                     binding.seekBar.max = dur.toInt().coerceAtLeast(1)
                     binding.seekBar.progress = pos.toInt().coerceIn(0, binding.seekBar.max)
-                    binding.tvElapsed.text = formatTime(pos)
-                    binding.tvDuration.text = formatTime(dur)
+                    tvElapsedView?.text = formatTime(pos)
+                    tvDurationView?.text = formatTime(dur)
                 }
             }
             handler.postDelayed(this, 100L)
@@ -96,12 +136,32 @@ class PlayerActivity : AppCompatActivity() {
             insets
         }
 
+        bindOptionalViews()
         PlayerManager.init(this)
         setupLyricsPanel()
         applyPlayerTheme()
         bindControls()
         observePlayerState()
     }
+
+    private fun bindOptionalViews() {
+        fun findTvByIdName(name: String): TextView? {
+            val id = resources.getIdentifier(name, "id", packageName)
+            return if (id != 0) findViewById<TextView>(id) else null
+        }
+        fun findViewByIdName(name: String): View? {
+            val id = resources.getIdentifier(name, "id", packageName)
+            return if (id != 0) findViewById<View>(id) else null
+        }
+
+        tvElapsedView = findTvByIdName("tv_elapsed") ?: findTvByIdName("tvElapsed")
+        tvDurationView = findTvByIdName("tv_duration") ?: findTvByIdName("tvDuration")
+        btnQueueView = findViewByIdName("btn_queue") ?: findViewByIdName("btnQueue")
+        btnLyricsView = findTvByIdName("btn_lyrics") ?: findTvByIdName("btnLyrics")
+        btnLikeView = findTvByIdName("btn_like") ?: findTvByIdName("btnLike")
+        btnAddPlaylistView = findViewByIdName("btn_add_playlist") ?: findViewByIdName("btnAddPlaylist")
+    }
+
     private fun applyPlayerTheme() {
         val themeIndex = getSharedPreferences("aether_user_prefs", MODE_PRIVATE)
             .getInt("theme_index", 0)
@@ -127,17 +187,14 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         binding.root.setBackgroundColor(colorBg)
-        binding.btnBack.imageTintList = ColorStateList.valueOf(colorAccent)
-        binding.btnQueue.imageTintList = ColorStateList.valueOf(colorAccent)
+        (binding.btnBack as? ImageButton)?.imageTintList = ColorStateList.valueOf(colorAccent)
+        (btnQueueView as? ImageButton)?.imageTintList = ColorStateList.valueOf(colorAccent)
         binding.btnPlayPause.backgroundTintList = ColorStateList.valueOf(colorAccent)
         binding.btnPlayPause.imageTintList = ColorStateList.valueOf(Color.BLACK)
         binding.btnPrev.imageTintList = ColorStateList.valueOf(Color.WHITE)
         binding.btnNext.imageTintList = ColorStateList.valueOf(Color.WHITE)
         binding.seekBar.progressTintList = ColorStateList.valueOf(colorAccent)
         binding.seekBar.thumbTintList = ColorStateList.valueOf(colorAccent)
-        binding.btnLyrics.strokeColor = ColorStateList.valueOf(colorStroke)
-        binding.btnAddPlaylist.strokeColor = ColorStateList.valueOf(colorStroke)
-        binding.btnLike.strokeColor = ColorStateList.valueOf(colorStroke)
 
         if (::lyricsCard.isInitialized) {
             lyricsCard.background = GradientDrawable().apply {
@@ -150,16 +207,15 @@ class PlayerActivity : AppCompatActivity() {
             renderLyricLines(currentLyricIndex)
         }
     }
-
     private fun bindControls() {
         binding.btnBack.setOnClickListener { finish() }
         binding.btnPlayPause.setOnClickListener { PlayerManager.toggle() }
         binding.btnPrev.setOnClickListener { PlayerManager.previous() }
         binding.btnNext.setOnClickListener { PlayerManager.next() }
 
-        binding.btnQueue.setOnClickListener { showQueueDialog() }
+        btnQueueView?.setOnClickListener { showQueueDialog() }
 
-        binding.btnLike.setOnClickListener {
+        btnLikeView?.setOnClickListener {
             val song = PlayerManager.currentSong.value ?: return@setOnClickListener
             val nowLiked = PlayerManager.toggleLike(song)
             updateLikeIcon(nowLiked)
@@ -170,15 +226,15 @@ class PlayerActivity : AppCompatActivity() {
             ).show()
         }
 
-        binding.btnAddPlaylist.setOnClickListener {
+        btnAddPlaylistView?.setOnClickListener {
             val song = PlayerManager.currentSong.value ?: return@setOnClickListener
             showAddToPlaylistDialog(song)
         }
 
-        binding.btnLyrics.setOnClickListener {
+        btnLyricsView?.setOnClickListener {
             lyricsVisible = !lyricsVisible
             lyricsCard.visibility = if (lyricsVisible) View.VISIBLE else View.GONE
-            binding.btnLyrics.alpha = if (lyricsVisible) 1f else 0.85f
+            btnLyricsView?.alpha = if (lyricsVisible) 1f else 0.85f
             if (lyricsVisible && currentLyricLines.isEmpty()) {
                 PlayerManager.currentSong.value?.let { loadVocalLyricsForSong(it) }
             }
@@ -187,7 +243,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
-                    binding.tvElapsed.text = formatTime(progress.toLong())
+                    tvElapsedView?.text = formatTime(progress.toLong())
                     val newIdx = VocalSyncLyricsHelper.findActiveIndex(
                         lines = currentLyricLines,
                         positionMs = progress.toLong(),
@@ -215,7 +271,7 @@ class PlayerActivity : AppCompatActivity() {
             Toast.makeText(this, "Antrean kosong", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = queue.mapIndexed { idx, s -> "${idx + 1}. ${s.title} —${s.artist}" }.toTypedArray()
+        val labels = queue.mapIndexed { idx, s -> "${idx + 1}. ${s.title} — ${s.artist}" }.toTypedArray()
         val dialog = AlertDialog.Builder(this)
             .setTitle("Antrean Putar (${queue.size} lagu)")
             .setItems(labels) { _, which ->
@@ -319,8 +375,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateLikeIcon(liked: Boolean) {
-        binding.btnLike.text = if (liked) "♥" else "♡"
-        binding.btnLike.setTextColor(if (liked) Color.parseColor("#FF5C8A") else Color.WHITE)
+        btnLikeView?.text = if (liked) "♥" else "♡"
+        btnLikeView?.setTextColor(if (liked) Color.parseColor("#FF5C8A") else Color.WHITE)
     }
 
     private fun setupLyricsPanel() {
@@ -382,7 +438,7 @@ class PlayerActivity : AppCompatActivity() {
                     lyricOffsetTv.text = String.format(Locale.US, "%+.1fs", lyricOffsetMs / 1000.0)
                     val idx = VocalSyncLyricsHelper.findActiveIndex(
                         lines = currentLyricLines,
-                        positionMs = PlayerManager.currentPositionMs(),
+                        positionMs = currentPosMs(),
                         userOffsetMs = lyricOffsetMs
                     )
                     renderLyricLines(idx)
@@ -417,7 +473,8 @@ class PlayerActivity : AppCompatActivity() {
 
         val rootGroup = binding.root as? ViewGroup
         if (rootGroup != null) {
-            val idx = rootGroup.indexOfChild(binding.btnLyrics).let { if (it >= 0) it + 1 else rootGroup.childCount }
+            val anchorIndex = btnLyricsView?.let { rootGroup.indexOfChild(it) } ?: -1
+            val idx = if (anchorIndex >= 0) anchorIndex + 1 else rootGroup.childCount
             rootGroup.addView(lyricsCard, idx.coerceAtMost(rootGroup.childCount))
         }
     }
@@ -437,10 +494,8 @@ class PlayerActivity : AppCompatActivity() {
                 .replace(Regex("topic|vevo|official", RegexOption.IGNORE_CASE), "")
                 .trim()
 
-            val rawLyrics = fetchLyricsFromLrclib(cleanTitle, cleanArtist)
-                ?: YoutubeMusicSource.fetchLyrics(cleanTitle, cleanArtist).orEmpty()
-
-            val duration = PlayerManager.durationMs().coerceAtLeast(180_000L)
+            val rawLyrics = fetchLyricsFromLrclib(cleanTitle, cleanArtist).orEmpty()
+            val duration = currentDurMs().coerceAtLeast(180_000L)
             val parsed = VocalSyncLyricsHelper.parseLrcOrPlainText(rawLyrics, duration)
 
             if (parsed.isNotEmpty()) {
@@ -448,7 +503,7 @@ class PlayerActivity : AppCompatActivity() {
                 lyricsStatusTv.text = "◈ VOCAL SYNC ACTIVE"
                 val initialIdx = VocalSyncLyricsHelper.findActiveIndex(
                     lines = currentLyricLines,
-                    positionMs = PlayerManager.currentPositionMs(),
+                    positionMs = currentPosMs(),
                     userOffsetMs = lyricOffsetMs
                 )
                 renderLyricLines(initialIdx)
@@ -467,7 +522,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private suspend fun fetchLyricsFromLrclib(title: String, artist: String): String? {
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             runCatching {
                 val encTitle = URLEncoder.encode(title, "UTF-8")
                 val encArtist = URLEncoder.encode(artist, "UTF-8")
@@ -487,7 +542,7 @@ class PlayerActivity : AppCompatActivity() {
                     null
                 }
             }.getOrNull() ?: runCatching {
-                val q = URLEncoder.encode("$title$artist", "UTF-8")
+                val q = URLEncoder.encode("$title $artist", "UTF-8")
                 val url = "https://lrclib.net/api/search?q=$q"
                 val req = Request.Builder()
                     .url(url)
@@ -513,7 +568,7 @@ class PlayerActivity : AppCompatActivity() {
         vocalSyncJob = VocalSyncLyricsHelper.startVocalSyncLoop(
             scope = lifecycleScope,
             linesProvider = { currentLyricLines },
-            positionMsProvider = { PlayerManager.currentPositionMs() },
+            positionMsProvider = { currentPosMs() },
             isPlayingProvider = { PlayerManager.isPlaying.value == true },
             offsetMsProvider = { lyricOffsetMs },
             onActiveLineChanged = { idx ->
@@ -550,7 +605,7 @@ class PlayerActivity : AppCompatActivity() {
             val isCurrent = i == safeIdx
             tv.setTextColor(if (isCurrent) colorAccent else colorMuted)
             tv.textSize = if (isCurrent) 17.5f else 14.5f
-            tv.setTypeface(typeface, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
+            tv.setTypeface(tv.typeface, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
             tv.alpha = if (isCurrent) 1f else 0.72f
         }
 
@@ -559,6 +614,7 @@ class PlayerActivity : AppCompatActivity() {
             .coerceAtLeast(0)
         lyricsScrollView.smoothScrollTo(0, scrollTarget)
     }
+
     override fun onStart() {
         super.onStart()
         handler.removeCallbacks(progressRunnable)
