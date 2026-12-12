@@ -315,10 +315,9 @@ object ExtraFeaturesManager {
             .build()
         http.newCall(req).execute().use { resp ->
             val html = resp.body?.string().orEmpty()
-            Regex("\"accessToken\"\s*:\s*\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
+            Regex("\"accessToken\"\\s*:\\s*\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
         }
     }.getOrNull()
-
     private fun querySpotifyPathfinder(playlistId: String, token: String, ua: String): ScrapedSpotifyPlaylist? = runCatching {
         val variables = "{\"uri\":\"spotify:playlist:$playlistId\",\"offset\":0,\"limit\":100}"
         val extensions = "{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"7982b11e21535cd2594badc40030b745671b61a1fa66766e569d45e6364f3422\"}}"
@@ -409,7 +408,7 @@ object ExtraFeaturesManager {
                 .ifBlank { "Spotify Import" }
 
             val tracks = linkedSetOf<String>()
-            Regex("<meta name=\"music:song\" content=\"https://open\.spotify\.com/track/([A-Za-z0-9]+)\"")
+            Regex("<meta name=\"music:song\" content=\"https://open\\.spotify\\.com/track/([A-Za-z0-9]+)\"")
                 .findAll(html)
                 .take(40)
                 .forEach { m ->
