@@ -117,11 +117,24 @@ object ExtraFeaturesManager {
         rawInput: String,
         onImported: (List<Song>, String) -> Unit
     ) {
-        Toast.makeText(activity, "Mengambil & mencocokkan lagu Official dari Spotify...", Toast.LENGTH_SHORT).show()
+        val hasSpotifyLink = rawInput.lines().any { line ->
+            line.contains("spotify.com", ignoreCase = true) || line.startsWith("spotify:", ignoreCase = true)
+        }
+        val hasManualLines = rawInput.lines().any { line ->
+            val t = line.trim()
+            t.isNotBlank() && !t.contains("spotify.com", ignoreCase = true) && !t.startsWith("spotify:", ignoreCase = true)
+        }
+
+        Toast.makeText(activity, "Mengambil & mencocokkan lagu Official...", Toast.LENGTH_SHORT).show()
         CoroutineScope(Dispatchers.Main).launch {
             val queries = withContext(Dispatchers.IO) { extractQueriesFromSpotifyInput(rawInput) }
             if (queries.isEmpty()) {
-                Toast.makeText(activity, "Tidak ada judul lagu yang terbaca dari input.", Toast.LENGTH_SHORT).show()
+                val msg = if (hasSpotifyLink && !hasManualLines) {
+                    "Link playlist Spotify tidak bisa dibaca otomatis. Tempel daftar lagu (Judul - Artis per baris) ya."
+                } else {
+                    "Tidak ada judul lagu yang terbaca dari input."
+                }
+                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                 return@launch
             }
 
@@ -185,7 +198,6 @@ object ExtraFeaturesManager {
             if (clean.startsWith("http", ignoreCase = true)) add(clean)
             if (!playlistId.isNullOrBlank()) {
                 add("https://open.spotify.com/embed/playlist/$playlistId")
-                add("https://open.spotify.com/playlist/$playlistId")
             }
         }.distinct()
 
@@ -194,31 +206,10 @@ object ExtraFeaturesManager {
                 val req = Request.Builder()
                     .url(targetUrl)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-                    .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
                     .build()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
                     val html = resp.body?.string().orEmpty()
-
-                    val descMatch = Regex("<meta\\s+(?:property|name)=\"(?:og:description|description)\"\\s+content=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-                        .find(html)?.groupValues?.getOrNull(1).orEmpty()
-
-                    if (descMatch.isNotBlank()) {
-                        val cleanedDesc = descMatch
-                            .replace("&amp;", "&")
-                            .replace("&quot;", "\"")
-                            .replace("&#39;", "'")
-                        cleanedDesc.split("·", "•", "|")
-                            .map { it.trim() }
-                            .filter { part ->
-                                part.length in 3..85 &&
-                                    !part.contains("Listen to", ignoreCase = true) &&
-                                    !part.contains("playlist", ignoreCase = true) &&
-                                    !part.contains("spotify", ignoreCase = true)
-                            }
-                            .forEach { tracks.add(it) }
-                    }
-
                     Regex("\"name\"\\s*:\\s*\"([^\"]{2,75})\"\\s*,\\s*\"type\"\\s*:\\s*\"track\"")
                         .findAll(html)
                         .forEach { m ->
