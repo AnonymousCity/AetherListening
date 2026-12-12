@@ -32,15 +32,24 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
+import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 object ExtraFeaturesManager {
 
     private val http = OkHttpClient.Builder()
-        .callTimeout(Duration.ofSeconds(6))
+        .callTimeout(Duration.ofSeconds(12))
         .build()
+
+    private data class ScrapedSpotifyPlaylist(
+        val playlistName: String,
+        val tracks: List<String>
+    )
 
     fun showSpotifyImportDialog(
         activity: Activity,
@@ -117,20 +126,18 @@ object ExtraFeaturesManager {
         rawInput: String,
         onImported: (List<Song>, String) -> Unit
     ) {
-        val hasSpotifyLink = rawInput.lines().any { line ->
-            line.contains("spotify.com", ignoreCase = true) || line.startsWith("spotify:", ignoreCase = true)
-        }
+        val hasSpotifyLink = rawInput.lines().any { isSpotifyUrlOrUri(it.trim()) }
         val hasManualLines = rawInput.lines().any { line ->
             val t = line.trim()
-            t.isNotBlank() && !t.contains("spotify.com", ignoreCase = true) && !t.startsWith("spotify:", ignoreCase = true)
+            t.isNotBlank() && !isSpotifyUrlOrUri(t)
         }
 
         Toast.makeText(activity, "Mengambil & mencocokkan lagu Official...", Toast.LENGTH_SHORT).show()
         CoroutineScope(Dispatchers.Main).launch {
-            val queries = withContext(Dispatchers.IO) { extractQueriesFromSpotifyInput(rawInput) }
-            if (queries.isEmpty()) {
+            val scraped = withContext(Dispatchers.IO) { extractSpotifyData(rawInput) }
+            if (scraped.tracks.isEmpty()) {
                 val msg = if (hasSpotifyLink && !hasManualLines) {
-                    "Link playlist Spotify tidak bisa dibaca otomatis. Tempel daftar lagu (Judul - Artis per baris) ya."
+                    "Link playlist Spotify tidak bisa dibaca otomatis (pastikan playlist Public). Tempel daftar lagu (Judul - Artis per baris) ya."
                 } else {
                     "Tidak ada judul lagu yang terbaca dari input."
                 }
@@ -138,11 +145,11 @@ object ExtraFeaturesManager {
                 return@launch
             }
 
-            val playlistName = "Spotify Import"
+            val playlistName = scraped.playlistName.ifBlank { "Spotify Import" }
             PlayerManager.createCustomPlaylist(playlistName)
             val matchedSongs = mutableListOf<Song>()
 
-            for (rawLine in queries.take(25)) {
+            for (rawLine in scraped.tracks.take(100)) {
                 val parts = rawLine.split(" - ", " – ", " — ", limit = 2)
                 val trackQuery = if (parts.size == 2) {
                     val title = parts[0].trim()
@@ -174,54 +181,600 @@ object ExtraFeaturesManager {
         }
     }
 
-    private fun extractQueriesFromSpotifyInput(raw: String): List<String> {
+    private fun isSpotifyUrlOrUri(text: String): Boolean {
+        return text.contains("spotify.com", ignoreCase = true) ||
+            text.contains("spotify.link", ignoreCase = true) ||
+            text.contains("spoti.fi", ignoreCase = true) ||
+            text.startsWith("spotify:", ignoreCase = true)
+    }
+
+    private fun extractSpotifyData(raw: String): ScrapedSpotifyPlaylist {
         val result = linkedSetOf<String>()
+        var detectedName = "Spotify Import"
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
 
         for (line in lines) {
-            if (line.contains("spotify.com", ignoreCase = true) || line.startsWith("spotify:", ignoreCase = true)) {
-                result.addAll(scrapeSpotifyPageTracks(line))
+            if (isSpotifyUrlOrUri(line)) {
+                val scraped = scrapeSpotifyPlaylistRobust(line)
+                if (scraped.playlistName.isNotBlank() && detectedName == "Spotify Import") {
+                    detectedName = scraped.playlistName
+                }
+                result.addAll(scraped.tracks)
             } else {
                 result.add(line)
             }
         }
-        return result.toList()
+        return ScrapedSpotifyPlaylist(detectedName, result.toList())
     }
 
-    private fun scrapeSpotifyPageTracks(spotifyUrl: String): List<String> {
-        val tracks = linkedSetOf<String>()
-        val playlistId = Regex("(?:playlist[:/])([A-Za-z0-9]{10,40})")
-            .find(spotifyUrl)?.groupValues?.getOrNull(1)
+    private fun scrapeSpotifyPlaylistRobust(spotifyUrl: String): ScrapedSpotifyPlaylist {
+        val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-        val targets = buildList {
-            val clean = spotifyUrl.substringBefore("?")
-            if (clean.startsWith("http", ignoreCase = true)) add(clean)
-            if (!playlistId.isNullOrBlank()) {
-                add("https://open.spotify.com/embed/playlist/$playlistId")
+        val resolvedUrl = runCatching {
+            val cleanInput = spotifyUrl.trim().substringBefore(" ")
+            if (cleanInput.startsWith("http", ignoreCase = true)) {
+                val req = Request.Builder().url(cleanInput).header("User-Agent", ua).build()
+                http.newCall(req).execute().use { it.request.url.toString() }
+            } else {
+                cleanInput
             }
-        }.distinct()
+        }.getOrDefault(spotifyUrl)
 
-        for (targetUrl in targets) {
-            runCatching {
-                val req = Request.Builder()
-                    .url(targetUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-                    .build()
-                http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val html = resp.body?.string().orEmpty()
-                    Regex("\"name\"\\s*:\\s*\"([^\"]{2,75})\"\\s*,\\s*\"type\"\\s*:\\s*\"track\"")
-                        .findAll(html)
-                        .forEach { m ->
-                            val t = m.groupValues[1].trim()
-                            if (t.isNotBlank()) tracks.add(t)
-                        }
+        val singleTrackId = Regex("(?:track[:/])([A-Za-z0-9]{15,30})")
+            .find(resolvedUrl)?.groupValues?.getOrNull(1)
+        if (!singleTrackId.isNullOrBlank() && !resolvedUrl.contains("playlist", ignoreCase = true)) {
+            val singleTitle = fetchTrackTitleViaOembed(singleTrackId, ua)
+            return if (!singleTitle.isNullOrBlank()) {
+                ScrapedSpotifyPlaylist("Spotify Import", listOf(singleTitle))
+            } else {
+                ScrapedSpotifyPlaylist("Spotify Import", emptyList())
+            }
+        }
+
+        val playlistId = Regex("(?:playlist[:/])([A-Za-z0-9]{15,30})")
+            .find(resolvedUrl)?.groupValues?.getOrNull(1)
+            ?: return ScrapedSpotifyPlaylist("Spotify Import", emptyList())
+
+        val tokens = listOfNotNull(
+            fetchSpotifyTotpToken(ua),
+            fetchSpotifyHtmlToken(ua)
+        ).distinct()
+
+        for (token in tokens) {
+            val pathfinderResult = querySpotifyPathfinder(playlistId, token, ua)
+            if (pathfinderResult != null && pathfinderResult.tracks.isNotEmpty()) {
+                return pathfinderResult
+            }
+        }
+
+        val embedResult = scrapeSpotifyEmbed(playlistId, ua)
+        if (embedResult != null && embedResult.tracks.isNotEmpty()) {
+            return embedResult
+        }
+
+        return scrapeSpotifyPublicHtml(playlistId, ua)
+    }
+
+    private fun fetchSpotifyTotpToken(ua: String): String? = runCatching {
+        val serverTime = runCatching {
+            val req = Request.Builder()
+                .url("https://open.spotify.com/api/server-time")
+                .header("User-Agent", ua)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                JSONObject(resp.body?.string().orEmpty()).optLong("serverTime", 0L)
+            }
+        }.getOrDefault(0L)
+
+        val nowSec = if (serverTime > 0L) serverTime else System.currentTimeMillis() / 1000L
+        val counter = nowSec / 30L
+
+        val secrets = listOf(
+            8 to byteArrayOf(37, 84, 32, 76, 87, 90, 52, 82, 55, 67, 88, 69, 49, 89, 51, 80, 72, 54, 75, 50),
+            5 to byteArrayOf(53, 53, 48, 55, 49, 52, 53, 56, 53, 51, 52, 56, 55, 52, 57, 57, 53, 57, 50, 50, 52, 56, 54, 51, 48, 51, 50, 57, 51, 52, 55)
+        )
+
+        for ((ver, secret) in secrets) {
+            val otp = generateHotp(secret, counter)
+            val url = "https://open.spotify.com/api/token?reason=init&productType=web-player" +
+                "&totp=$otp&totpServer=$otp&totpVer=$ver&sTime=$nowSec&cTime=${nowSec * 1000L}"
+
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", ua)
+                .header("Referer", "https://open.spotify.com/")
+                .build()
+
+            http.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val token = JSONObject(resp.body?.string().orEmpty()).optString("accessToken")
+                    if (token.isNotBlank()) return@runCatching token
                 }
             }
-            if (tracks.isNotEmpty()) break
         }
-        return tracks.toList()
+        null
+    }.getOrNull()
+
+    private fun generateHotp(secret: ByteArray, counter: Long): String {
+        val msg = ByteBuffer.allocate(8).putLong(counter).array()
+        val mac = Mac.getInstance("HmacSHA1")
+        mac.init(SecretKeySpec(secret, "HmacSHA1"))
+        val hash = mac.doFinal(msg)
+        val offset = hash[hash.size - 1].toInt() and 0x0F
+        val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
+            ((hash[offset + 1].toInt() and 0xFF) shl 16) or
+            ((hash[offset + 2].toInt() and 0xFF) shl 8) or
+            (hash[offset + 3].toInt() and 0xFF)
+        return (binary % 1_000_000).toString().padStart(6, '0')
     }
+
+    private fun fetchSpotifyHtmlToken(ua: String): String? = runCatching {
+        val req = Request.Builder()
+            .url("https://open.spotify.com/")
+            .header("User-Agent", ua)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val html = resp.body?.string().orEmpty()
+            Regex("\"accessToken\"\s*:\s*\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
+        }
+    }.getOrNull()
+
+    private fun querySpotifyPathfinder(playlistId: String, token: String, ua: String): ScrapedSpotifyPlaylist? = runCatching {
+        val variables = "{\"uri\":\"spotify:playlist:$playlistId\",\"offset\":0,\"limit\":100}"
+        val extensions = "{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"7982b11e21535cd2594badc40030b745671b61a1fa66766e569d45e6364f3422\"}}"
+        val apiUrl = "https://api-partner.spotify.com/pathfinder/v1/query" +
+            "?operationName=fetchPlaylist" +
+            "&variables=${URLEncoder.encode(variables, "UTF-8")}" +
+            "&extensions=${URLEncoder.encode(extensions, "UTF-8")}"
+
+        val req = Request.Builder()
+            .url(apiUrl)
+            .header("Authorization", "Bearer $token")
+            .header("App-Platform", "WebPlayer")
+            .header("User-Agent", ua)
+            .build()
+
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val json = JSONObject(resp.body?.string().orEmpty())
+            val playlistV2 = json.optJSONObject("data")?.optJSONObject("playlistV2") ?: return@runCatching null
+            val name = playlistV2.optString("name").trim().ifBlank { "Spotify Import" }
+            val items = playlistV2.optJSONObject("content")?.optJSONArray("items") ?: return@runCatching null
+
+            val tracks = linkedSetOf<String>()
+            for (i in 0 until items.length()) {
+                val trackData = items.optJSONObject(i)
+                    ?.optJSONObject("itemV2")
+                    ?.optJSONObject("data") ?: continue
+                val title = trackData.optString("name").trim()
+                val artistItems = trackData.optJSONObject("artists")?.optJSONArray("items")
+                val artists = mutableListOf<String>()
+                if (artistItems != null) {
+                    for (j in 0 until artistItems.length()) {
+                        val aName = artistItems.optJSONObject(j)
+                            ?.optJSONObject("profile")
+                            ?.optString("name")
+                            ?.trim()
+                        if (!aName.isNullOrEmpty()) artists.add(aName)
+                    }
+                }
+                if (title.isNotEmpty()) {
+                    tracks.add(if (artists.isNotEmpty()) "$title - ${artists.joinToString(", ")}" else title)
+                }
+            }
+            ScrapedSpotifyPlaylist(name, tracks.toList())
+        }
+    }.getOrNull()
+
+    private fun scrapeSpotifyEmbed(playlistId: String, ua: String): ScrapedSpotifyPlaylist? = runCatching {
+        val req = Request.Builder()
+            .url("https://open.spotify.com/embed/playlist/$playlistId")
+            .header("User-Agent", ua)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val html = resp.body?.string().orEmpty()
+            val jsonStr = Regex("<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
+                .find(html)?.groupValues?.getOrNull(1) ?: return@runCatching null
+            val entity = JSONObject(jsonStr)
+                .optJSONObject("props")?.optJSONObject("pageProps")
+                ?.optJSONObject("state")?.optJSONObject("data")
+                ?.optJSONObject("entity") ?: return@runCatching null
+
+            val name = entity.optString("name").trim().ifBlank { "Spotify Import" }
+            val trackList = entity.optJSONArray("trackList") ?: return@runCatching null
+            val tracks = linkedSetOf<String>()
+            for (i in 0 until trackList.length()) {
+                val item = trackList.optJSONObject(i) ?: continue
+                val title = item.optString("title").trim()
+                val artist = item.optString("subtitle").replace("\u00A0", " ").trim()
+                if (title.isNotEmpty()) {
+                    tracks.add(if (artist.isNotEmpty()) "$title - $artist" else title)
+                }
+            }
+            ScrapedSpotifyPlaylist(name, tracks.toList())
+        }
+    }.getOrNull()
+
+    private fun scrapeSpotifyPublicHtml(playlistId: String, ua: String): ScrapedSpotifyPlaylist = runCatching {
+        val req = Request.Builder()
+            .url("https://open.spotify.com/playlist/$playlistId")
+            .header("User-Agent", ua)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val html = resp.body?.string().orEmpty()
+            val rawTitle = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+                .find(html)?.groupValues?.getOrNull(1).orEmpty()
+            val name = rawTitle.substringBefore(" - playlist by").substringBefore(" | Spotify").trim()
+                .ifBlank { "Spotify Import" }
+
+            val tracks = linkedSetOf<String>()
+            Regex("<meta name=\"music:song\" content=\"https://open\.spotify\.com/track/([A-Za-z0-9]+)\"")
+                .findAll(html)
+                .take(40)
+                .forEach { m ->
+                    val trackId = m.groupValues[1]
+                    val title = fetchTrackTitleViaOembed(trackId, ua)
+                    if (!title.isNullOrBlank()) tracks.add(title)
+                }
+            ScrapedSpotifyPlaylist(name, tracks.toList())
+        }
+    }.getOrDefault(ScrapedSpotifyPlaylist("Spotify Import", emptyList()))
+
+    private fun fetchTrackTitleViaOembed(trackId: String, ua: String): String? = runCatching {
+        val oembedUrl = "https://open.spotify.com/oembed?url=https://open.spotify.com/track/$trackId"
+        val req = Request.Builder().url(oembedUrl).header("User-Agent", ua).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            JSONObject(resp.body?.string().orEmpty()).optString("title").trim().ifBlank { null }
+        }
+    }.getOrNull()
+
+    fun showPcXapkDialog(
+        activity: Activity,
+        surfaceColor: Int,
+        accentColor: Int,
+        mutedColor: Int
+    ) {
+        val msg = "Paket XAPK Khusus PC (AetherListening v${BuildConfig.VERSION_NAME})\n\n" +
+            "Isi paket:\n" +
+            "• manifest.json (metadata paket PC)\n" +
+            "• icon.png (ikon aplikasi)\n" +
+            "• install_xapk_pc.bat & install_xapk_pc.sh (skrip pasang otomatis lewat ADB di PC)\n\n" +
+            "Unduh file .xapk ke folder Downloads sekarang?"
+
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("◈ XAPK Khusus PC")
+            .setMessage(msg)
+            .setPositiveButton("Download .XAPK") { _, _ ->
+                downloadPcXapkPackage(activity)
+            }
+            .setNegativeButton("Batal", null)
+            .create()
+
+        dialog.setOnShowListener {
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 56f
+                setColor(surfaceColor)
+                setStroke(2, accentColor)
+            }
+            dialog.window?.setBackgroundDrawable(bg)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accentColor)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(mutedColor)
+        }
+        dialog.show()
+    }
+
+    private fun startSpotifyImport(
+        activity: Activity,
+        rawInput: String,
+        onImported: (List<Song>, String) -> Unit
+    ) {
+        val hasSpotifyLink = rawInput.lines().any { isSpotifyUrlOrUri(it.trim()) }
+        val hasManualLines = rawInput.lines().any { line ->
+            val t = line.trim()
+            t.isNotBlank() && !isSpotifyUrlOrUri(t)
+        }
+
+        Toast.makeText(activity, "Mengambil & mencocokkan lagu Official...", Toast.LENGTH_SHORT).show()
+        CoroutineScope(Dispatchers.Main).launch {
+            val scraped = withContext(Dispatchers.IO) { extractSpotifyData(rawInput) }
+            if (scraped.tracks.isEmpty()) {
+                val msg = if (hasSpotifyLink && !hasManualLines) {
+                    "Link playlist Spotify tidak bisa dibaca otomatis (pastikan playlist Public). Tempel daftar lagu (Judul - Artis per baris) ya."
+                } else {
+                    "Tidak ada judul lagu yang terbaca dari input."
+                }
+                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+
+            val playlistName = scraped.playlistName.ifBlank { "Spotify Import" }
+            PlayerManager.createCustomPlaylist(playlistName)
+            val matchedSongs = mutableListOf<Song>()
+
+            for (rawLine in scraped.tracks.take(100)) {
+                val parts = rawLine.split(" - ", " – ", " — ", limit = 2)
+                val trackQuery = if (parts.size == 2) {
+                    val title = parts[0].trim()
+                    val artists = parts[1].split(",", "&", " feat. ", " ft. ")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                    ImportedTrackQuery(title = title, artists = artists)
+                } else {
+                    ImportedTrackQuery(title = rawLine.trim(), artists = emptyList())
+                }
+
+                val chosen = AetherPlaylistImporter.resolveOfficialSong(trackQuery, limit = 8)
+                if (chosen != null && matchedSongs.none { it.id == chosen.id }) {
+                    matchedSongs.add(chosen)
+                    PlayerManager.addSongToNamedPlaylist(playlistName, chosen)
+                }
+            }
+
+            if (matchedSongs.isNotEmpty()) {
+                Toast.makeText(
+                    activity,
+                    "Berhasil import ${matchedSongs.size} lagu Official ke \"$playlistName\"!",
+                    Toast.LENGTH_LONG
+                ).show()
+                onImported(matchedSongs, playlistName)
+            } else {
+                Toast.makeText(activity, "Lagu Official Spotify tidak ditemukan.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun isSpotifyUrlOrUri(text: String): Boolean {
+        return text.contains("spotify.com", ignoreCase = true) ||
+            text.contains("spotify.link", ignoreCase = true) ||
+            text.contains("spoti.fi", ignoreCase = true) ||
+            text.startsWith("spotify:", ignoreCase = true)
+    }
+
+    private fun extractSpotifyData(raw: String): ScrapedSpotifyPlaylist {
+        val result = linkedSetOf<String>()
+        var detectedName = "Spotify Import"
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
+
+        for (line in lines) {
+            if (isSpotifyUrlOrUri(line)) {
+                val scraped = scrapeSpotifyPlaylistRobust(line)
+                if (scraped.playlistName.isNotBlank() && detectedName == "Spotify Import") {
+                    detectedName = scraped.playlistName
+                }
+                result.addAll(scraped.tracks)
+            } else {
+                result.add(line)
+            }
+        }
+        return ScrapedSpotifyPlaylist(detectedName, result.toList())
+    }
+
+    private fun scrapeSpotifyPlaylistRobust(spotifyUrl: String): ScrapedSpotifyPlaylist {
+        val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        val resolvedUrl = runCatching {
+            val cleanInput = spotifyUrl.trim().substringBefore(" ")
+            if (cleanInput.startsWith("http", ignoreCase = true)) {
+                val req = Request.Builder().url(cleanInput).header("User-Agent", ua).build()
+                http.newCall(req).execute().use { it.request.url.toString() }
+            } else {
+                cleanInput
+            }
+        }.getOrDefault(spotifyUrl)
+
+        val singleTrackId = Regex("(?:track[:/])([A-Za-z0-9]{15,30})")
+            .find(resolvedUrl)?.groupValues?.getOrNull(1)
+        if (!singleTrackId.isNullOrBlank() && !resolvedUrl.contains("playlist", ignoreCase = true)) {
+            val singleTitle = fetchTrackTitleViaOembed(singleTrackId, ua)
+            return if (!singleTitle.isNullOrBlank()) {
+                ScrapedSpotifyPlaylist("Spotify Import", listOf(singleTitle))
+            } else {
+                ScrapedSpotifyPlaylist("Spotify Import", emptyList())
+            }
+        }
+
+        val playlistId = Regex("(?:playlist[:/])([A-Za-z0-9]{15,30})")
+            .find(resolvedUrl)?.groupValues?.getOrNull(1)
+            ?: return ScrapedSpotifyPlaylist("Spotify Import", emptyList())
+
+        val tokens = listOfNotNull(
+            fetchSpotifyTotpToken(ua),
+            fetchSpotifyHtmlToken(ua)
+        ).distinct()
+
+        for (token in tokens) {
+            val pathfinderResult = querySpotifyPathfinder(playlistId, token, ua)
+            if (pathfinderResult != null && pathfinderResult.tracks.isNotEmpty()) {
+                return pathfinderResult
+            }
+        }
+
+        val embedResult = scrapeSpotifyEmbed(playlistId, ua)
+        if (embedResult != null && embedResult.tracks.isNotEmpty()) {
+            return embedResult
+        }
+
+        return scrapeSpotifyPublicHtml(playlistId, ua)
+    }
+
+    private fun fetchSpotifyTotpToken(ua: String): String? = runCatching {
+        val serverTime = runCatching {
+            val req = Request.Builder()
+                .url("https://open.spotify.com/api/server-time")
+                .header("User-Agent", ua)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                JSONObject(resp.body?.string().orEmpty()).optLong("serverTime", 0L)
+            }
+        }.getOrDefault(0L)
+
+        val nowSec = if (serverTime > 0L) serverTime else System.currentTimeMillis() / 1000L
+        val counter = nowSec / 30L
+
+        val secrets = listOf(
+            8 to byteArrayOf(37, 84, 32, 76, 87, 90, 52, 82, 55, 67, 88, 69, 49, 89, 51, 80, 72, 54, 75, 50),
+            5 to byteArrayOf(53, 53, 48, 55, 49, 52, 53, 56, 53, 51, 52, 56, 55, 52, 57, 57, 53, 57, 50, 50, 52, 56, 54, 51, 48, 51, 50, 57, 51, 52, 55)
+        )
+
+        for ((ver, secret) in secrets) {
+            val otp = generateHotp(secret, counter)
+            val url = "https://open.spotify.com/api/token?reason=init&productType=web-player" +
+                "&totp=$otp&totpServer=$otp&totpVer=$ver&sTime=$nowSec&cTime=${nowSec * 1000L}"
+
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", ua)
+                .header("Referer", "https://open.spotify.com/")
+                .build()
+
+            http.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val token = JSONObject(resp.body?.string().orEmpty()).optString("accessToken")
+                    if (token.isNotBlank()) return@runCatching token
+                }
+            }
+        }
+        null
+    }.getOrNull()
+
+    private fun generateHotp(secret: ByteArray, counter: Long): String {
+        val msg = ByteBuffer.allocate(8).putLong(counter).array()
+        val mac = Mac.getInstance("HmacSHA1")
+        mac.init(SecretKeySpec(secret, "HmacSHA1"))
+        val hash = mac.doFinal(msg)
+        val offset = hash[hash.size - 1].toInt() and 0x0F
+        val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
+            ((hash[offset + 1].toInt() and 0xFF) shl 16) or
+            ((hash[offset + 2].toInt() and 0xFF) shl 8) or
+            (hash[offset + 3].toInt() and 0xFF)
+        return (binary % 1_000_000).toString().padStart(6, '0')
+    }
+
+    private fun fetchSpotifyHtmlToken(ua: String): String? = runCatching {
+        val req = Request.Builder()
+            .url("https://open.spotify.com/")
+            .header("User-Agent", ua)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val html = resp.body?.string().orEmpty()
+            Regex("\"accessToken\"\s*:\s*\"([^\"]+)\"").find(html)?.groupValues?.getOrNull(1)
+        }
+    }.getOrNull()
+
+    private fun querySpotifyPathfinder(playlistId: String, token: String, ua: String): ScrapedSpotifyPlaylist? = runCatching {
+        val variables = "{\"uri\":\"spotify:playlist:$playlistId\",\"offset\":0,\"limit\":100}"
+        val extensions = "{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"7982b11e21535cd2594badc40030b745671b61a1fa66766e569d45e6364f3422\"}}"
+        val apiUrl = "https://api-partner.spotify.com/pathfinder/v1/query" +
+            "?operationName=fetchPlaylist" +
+            "&variables=${URLEncoder.encode(variables, "UTF-8")}" +
+            "&extensions=${URLEncoder.encode(extensions, "UTF-8")}"
+
+        val req = Request.Builder()
+            .url(apiUrl)
+            .header("Authorization", "Bearer $token")
+            .header("App-Platform", "WebPlayer")
+            .header("User-Agent", ua)
+            .build()
+
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val json = JSONObject(resp.body?.string().orEmpty())
+            val playlistV2 = json.optJSONObject("data")?.optJSONObject("playlistV2") ?: return@runCatching null
+            val name = playlistV2.optString("name").trim().ifBlank { "Spotify Import" }
+            val items = playlistV2.optJSONObject("content")?.optJSONArray("items") ?: return@runCatching null
+
+            val tracks = linkedSetOf<String>()
+            for (i in 0 until items.length()) {
+                val trackData = items.optJSONObject(i)
+                    ?.optJSONObject("itemV2")
+                    ?.optJSONObject("data") ?: continue
+                val title = trackData.optString("name").trim()
+                val artistItems = trackData.optJSONObject("artists")?.optJSONArray("items")
+                val artists = mutableListOf<String>()
+                if (artistItems != null) {
+                    for (j in 0 until artistItems.length()) {
+                        val aName = artistItems.optJSONObject(j)
+                            ?.optJSONObject("profile")
+                            ?.optString("name")
+                            ?.trim()
+                        if (!aName.isNullOrEmpty()) artists.add(aName)
+                    }
+                }
+                if (title.isNotEmpty()) {
+                    tracks.add(if (artists.isNotEmpty()) "$title - ${artists.joinToString(", ")}" else title)
+                }
+            }
+            ScrapedSpotifyPlaylist(name, tracks.toList())
+        }
+    }.getOrNull()
+
+    private fun scrapeSpotifyEmbed(playlistId: String, ua: String): ScrapedSpotifyPlaylist? = runCatching {
+        val req = Request.Builder()
+            .url("https://open.spotify.com/embed/playlist/$playlistId")
+            .header("User-Agent", ua)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val html = resp.body?.string().orEmpty()
+            val jsonStr = Regex("<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
+                .find(html)?.groupValues?.getOrNull(1) ?: return@runCatching null
+            val entity = JSONObject(jsonStr)
+                .optJSONObject("props")?.optJSONObject("pageProps")
+                ?.optJSONObject("state")?.optJSONObject("data")
+                ?.optJSONObject("entity") ?: return@runCatching null
+
+            val name = entity.optString("name").trim().ifBlank { "Spotify Import" }
+            val trackList = entity.optJSONArray("trackList") ?: return@runCatching null
+            val tracks = linkedSetOf<String>()
+            for (i in 0 until trackList.length()) {
+                val item = trackList.optJSONObject(i) ?: continue
+                val title = item.optString("title").trim()
+                val artist = item.optString("subtitle").replace("\u00A0", " ").trim()
+                if (title.isNotEmpty()) {
+                    tracks.add(if (artist.isNotEmpty()) "$title - $artist" else title)
+                }
+            }
+            ScrapedSpotifyPlaylist(name, tracks.toList())
+        }
+    }.getOrNull()
+
+    private fun scrapeSpotifyPublicHtml(playlistId: String, ua: String): ScrapedSpotifyPlaylist = runCatching {
+        val req = Request.Builder()
+            .url("https://open.spotify.com/playlist/$playlistId")
+            .header("User-Agent", ua)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val html = resp.body?.string().orEmpty()
+            val rawTitle = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+                .find(html)?.groupValues?.getOrNull(1).orEmpty()
+            val name = rawTitle.substringBefore(" - playlist by").substringBefore(" | Spotify").trim()
+                .ifBlank { "Spotify Import" }
+
+            val tracks = linkedSetOf<String>()
+            Regex("<meta name=\"music:song\" content=\"https://open\.spotify\.com/track/([A-Za-z0-9]+)\"")
+                .findAll(html)
+                .take(40)
+                .forEach { m ->
+                    val trackId = m.groupValues[1]
+                    val title = fetchTrackTitleViaOembed(trackId, ua)
+                    if (!title.isNullOrBlank()) tracks.add(title)
+                }
+            ScrapedSpotifyPlaylist(name, tracks.toList())
+        }
+    }.getOrDefault(ScrapedSpotifyPlaylist("Spotify Import", emptyList()))
+
+    private fun fetchTrackTitleViaOembed(trackId: String, ua: String): String? = runCatching {
+        val oembedUrl = "https://open.spotify.com/oembed?url=https://open.spotify.com/track/$trackId"
+        val req = Request.Builder().url(oembedUrl).header("User-Agent", ua).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            JSONObject(resp.body?.string().orEmpty()).optString("title").trim().ifBlank { null }
+        }
+    }.getOrNull()
+
     fun showPcXapkDialog(
         activity: Activity,
         surfaceColor: Int,
@@ -347,7 +900,7 @@ object ExtraFeaturesManager {
     private fun renderAppIconBytes(context: Context): ByteArray {
         return runCatching {
             val drawable = ContextCompat.getDrawable(context, R.drawable.ic_app_logo) ?: return ByteArray(0)
-            val bmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+val bmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             drawable.setBounds(0, 0, canvas.width, canvas.height)
             drawable.draw(canvas)
@@ -389,3 +942,4 @@ object ExtraFeaturesManager {
         }.getOrNull()
     }
 }
+     
