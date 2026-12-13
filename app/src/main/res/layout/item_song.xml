@@ -5,19 +5,20 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="76dp"
+    android:background="?attr/selectableItemBackground"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingHorizontal="20dp"
-    android:paddingVertical="8dp"
-    android:background="?attr/selectableItemBackground">
+    android:paddingVertical="8dp">
 
     <com.google.android.material.card.MaterialCardView
         android:layout_width="56dp"
         android:layout_height="56dp"
-        app:cardBackgroundColor="#1C1826"
-        app:cardCornerRadius="14dp"
-        app:cardElevation="0dp"
-        app:strokeWidth="0dp">
+        app:cardBackgroundColor="#FFFFFF"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="2dp"
+        app:strokeColor="#222B4C7E"
+        app:strokeWidth="1dp">
 
         <ImageView
             android:id="@+id/iv_cover"
@@ -69,10 +70,11 @@
         android:id="@+id/btn_row_play"
         android:layout_width="38dp"
         android:layout_height="38dp"
-        app:cardBackgroundColor="#1C1826"
+        app:cardBackgroundColor="#FFFFFF"
         app:cardCornerRadius="19dp"
-        app:cardElevation="0dp"
-        app:strokeWidth="0dp">
+        app:cardElevation="2dp"
+        app:strokeColor="#222B4C7E"
+        app:strokeWidth="1dp">
 
         <ImageView
             android:layout_width="18dp"
@@ -80,7 +82,7 @@
             android:layout_gravity="center"
             android:contentDescription="@null"
             android:src="@android:drawable/ic_media_play"
-            app:tint="#FFFFFF" />
+            app:tint="#2B4C7E" />
     </com.google.android.material.card.MaterialCardView>
 
 </LinearLayout>
