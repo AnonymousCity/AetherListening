@@ -21,6 +21,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -170,7 +171,6 @@ class MainActivity : AppCompatActivity() {
             if (currentTabIndex == 2) showPlaylistManagerDialog()
         }
 
-        // Tab Home: Recently (0), Popular (1), Similar (2)
         binding.chipAll.setOnClickListener {
             highlightChip(0)
             val recent = OfficialMusicFilter.filterOfficialSongs(
@@ -191,7 +191,6 @@ class MainActivity : AppCompatActivity() {
             loadGenreRecommendations()
         }
 
-        // 2 Kartu Music Trending (Kiri & Kanan)
         val playTrendingLeft = View.OnClickListener {
             if (realtimeDiscoverWeekly.isNotEmpty()) {
                 PlayerManager.play(realtimeDiscoverWeekly, 0)
@@ -300,11 +299,11 @@ class MainActivity : AppCompatActivity() {
         val rvIdx = parent.indexOfChild(binding.rvResults)
         if (rvIdx < 0) return
 
-        val labels = listOf("Songs", "Playlist", "Artist", "Album")
+        val labels = listOf("Songs", "Artists", "Album", "Playlist")
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
-            setPadding(12, 4, 12, 12)
+            setPadding(16, 6, 16, 12)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -330,7 +329,7 @@ class MainActivity : AppCompatActivity() {
             }
             val indicator = View(this).apply {
                 tag = "subtab_line_$idx"
-                layoutParams = LinearLayout.LayoutParams(54, 6).apply {
+                layoutParams = LinearLayout.LayoutParams(44, 5).apply {
                     topMargin = 8
                 }
             }
@@ -370,20 +369,22 @@ class MainActivity : AppCompatActivity() {
                 adapter.submit(baseSongs)
             }
             1 -> {
+                val byArtist = baseSongs.sortedBy { it.artist.lowercase(Locale.ROOT) }
+                binding.tvSectionTitle.text = "Music list · Artists"
+                adapter.submit(byArtist)
+            }
+            2 -> {
+                val byAlbum = baseSongs.distinctBy {
+                    "${it.artist.lowercase(Locale.ROOT)}_${it.title.lowercase(Locale.ROOT)}"
+                }
+                binding.tvSectionTitle.text = "Music list · Album"
+                adapter.submit(byAlbum)
+            }
+            3 -> {
                 val plSongs = PlayerManager.getSongsInPlaylist(activePlaylistName)
                 val list = plSongs.ifEmpty { baseSongs }
                 binding.tvSectionTitle.text = "Music list · $activePlaylistName ⌄"
                 adapter.submit(list)
-            }
-            2 -> {
-                val byArtist = baseSongs.sortedBy { it.artist.lowercase(Locale.ROOT) }
-                binding.tvSectionTitle.text = "Music list · Artist"
-                adapter.submit(byArtist)
-            }
-            3 -> {
-                val byAlbum = baseSongs.distinctBy { "${it.artist.lowercase(Locale.ROOT)}_${it.title.lowercase(Locale.ROOT)}" }
-                binding.tvSectionTitle.text = "Music list · Album"
-                adapter.submit(byAlbum)
             }
         }
     }
@@ -547,7 +548,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadGenreRecommendations() {
-        val (vibeLabel, rawQuery) = PlayerManager.getRecommendationQueryForCurrentSong()
+        val (_, rawQuery) = PlayerManager.getRecommendationQueryForCurrentSong()
         val query = OfficialMusicFilter.enhanceQuery(rawQuery)
         val anchorSong = PlayerManager.currentSong.value ?: PlayerManager.recentHistory.value?.firstOrNull()
 
@@ -708,9 +709,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showModernDialog(title: String, items: Array<String>, onSelect: (Int) -> Unit) {
+        val listAdapter = object : ArrayAdapter<String>(
+            this,
+            android.R.layout.simple_list_item_1,
+            items
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getView(position, convertView, parent)
+                (view as? TextView)?.apply {
+                    setTextColor(colorDarkText)
+                    textSize = 14.5f
+                }
+                return view
+            }
+        }
+
         val dialog = AlertDialog.Builder(this)
             .setTitle(title)
-            .setItems(items) { _, i -> onSelect(i) }
+            .setAdapter(listAdapter) { _, i -> onSelect(i) }
             .create()
         styleDialogWindow(dialog)
         dialog.show()
@@ -725,6 +741,8 @@ class MainActivity : AppCompatActivity() {
                 setStroke(2, colorAccent)
             }
             dialog.window?.setBackgroundDrawable(bg)
+            val titleId = resources.getIdentifier("alertTitle", "id", "android")
+            dialog.findViewById<TextView>(titleId)?.setTextColor(colorDarkText)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colorAccent)
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colorMuted)
         }
@@ -872,7 +890,7 @@ class MainActivity : AppCompatActivity() {
                 else -> {
                     val chosen = playlists[which - 3]
                     activePlaylistName = chosen
-                    currentMusicSubTab = 1
+                    currentMusicSubTab = 3
                     openNamedPlaylist(chosen)
                 }
             }
@@ -957,7 +975,7 @@ class MainActivity : AppCompatActivity() {
                 if (name.isNotEmpty()) {
                     PlayerManager.createCustomPlaylist(name)
                     activePlaylistName = name
-                    currentMusicSubTab = 1
+                    currentMusicSubTab = 3
                     PlayerManager.currentSong.value?.let { current ->
                         PlayerManager.addSongToNamedPlaylist(name, current)
                     }
@@ -1064,7 +1082,7 @@ class MainActivity : AppCompatActivity() {
                         mutedColor = colorMuted
                     ) { importedSongs, plName ->
                         activePlaylistName = plName
-                        currentMusicSubTab = 1
+                        currentMusicSubTab = 3
                         selectTab(2)
                         adapter.submit(importedSongs)
                     }
@@ -1095,7 +1113,7 @@ class MainActivity : AppCompatActivity() {
                         mutedColor = colorMuted
                     ) { importedSongs, plName ->
                         activePlaylistName = plName
-                        currentMusicSubTab = 1
+                        currentMusicSubTab = 3
                         selectTab(2)
                         adapter.submit(importedSongs)
                     }
