@@ -1,6 +1,5 @@
 package com.example.musicapp.ui.player
 
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,7 +12,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,6 +33,7 @@ import com.example.musicapp.features.OfficialMusicFilter
 import com.example.musicapp.lyrics.LyricLineItem
 import com.example.musicapp.lyrics.VocalSyncLyricsHelper
 import com.example.musicapp.player.PlayerManager
+import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -67,13 +66,15 @@ class PlayerActivity : AppCompatActivity() {
     private var vocalSyncJob: Job? = null
     private var sleepTimerRunnable: Runnable? = null
 
-    private var colorBg = Color.parseColor("#161124")
-    private var colorAccent = Color.parseColor("#D8F54A")
-    private var colorSurface = Color.parseColor("#241D35")
-    private var colorStroke = Color.parseColor("#40D8F54A")
-    private val colorMuted = Color.parseColor("#9A93A8")
+    private var colorBg = Color.parseColor("#F4F6FA")
+    private var colorAccent = Color.parseColor("#2B4C7E")
+    private var colorSurface = Color.parseColor("#FFFFFF")
+    private var colorStroke = Color.parseColor("#282B4C7E")
+    private val colorDarkText = Color.parseColor("#1A202C")
+    private val colorMuted = Color.parseColor("#64748B")
 
-    private var topCoverCard: View? = null
+    private var topCoverWrapper: LinearLayout? = null
+    private var topCoverCard: MaterialCardView? = null
     private var topCoverImage: ImageView? = null
 
     private lateinit var lyricsCard: LinearLayout
@@ -179,6 +180,7 @@ class PlayerActivity : AppCompatActivity() {
             loadVocalLyricsForSong(initialSong)
         }
     }
+
     private fun resolveCoverUrl(song: Song?): String? {
         if (song == null) return null
         val direct = song.coverUrl?.takeIf { it.isNotBlank() }
@@ -200,15 +202,34 @@ class PlayerActivity : AppCompatActivity() {
         if (topCoverImage != null) return
         val rootGroup = binding.root as? ViewGroup ?: return
 
-        val sizePx = (resources.displayMetrics.widthPixels * 0.50f).toInt().coerceAtLeast(280)
-        val card = com.google.android.material.card.MaterialCardView(this).apply {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 10
+                bottomMargin = 8
+            }
+        }
+
+        val listeningTitle = TextView(this).apply {
+            text = "Listening to"
+            setTextColor(colorDarkText)
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, 2, 0, 14)
+        }
+
+        val sizePx = (resources.displayMetrics.widthPixels * 0.48f).toInt().coerceAtLeast(270)
+        val card = MaterialCardView(this).apply {
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = 14
-                bottomMargin = 10
             }
-            radius = 36f
-            cardElevation = 6f
+            radius = 52f
+            cardElevation = 10f
             setCardBackgroundColor(colorSurface)
             strokeWidth = 2
             strokeColor = colorStroke
@@ -225,9 +246,13 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         card.addView(img)
-        val insertIndex = if (rootGroup.childCount > 1) 1 else rootGroup.childCount
-        rootGroup.addView(card, insertIndex)
+        wrapper.addView(listeningTitle)
+        wrapper.addView(card)
 
+        val insertIndex = if (rootGroup.childCount > 1) 1 else rootGroup.childCount
+        rootGroup.addView(wrapper, insertIndex)
+
+        topCoverWrapper = wrapper
         topCoverCard = card
         topCoverImage = img
     }
@@ -275,41 +300,57 @@ class PlayerActivity : AppCompatActivity() {
         runCatching { binding.tvLyricActive.visibility = View.GONE }
         runCatching { binding.tvLyricUpcoming.visibility = View.GONE }
     }
-
     private fun applyPlayerTheme() {
         val themeIndex = getSharedPreferences("aether_user_prefs", MODE_PRIVATE)
             .getInt("theme_index", 0)
         when (themeIndex) {
             1 -> {
-                colorBg = Color.parseColor("#05070B")
-                colorAccent = Color.parseColor("#00F0FF")
-                colorSurface = Color.parseColor("#0E1520")
-                colorStroke = Color.parseColor("#4500F0FF")
+                colorBg = Color.parseColor("#EEF2F7")
+                colorAccent = Color.parseColor("#1E3A8A")
+                colorSurface = Color.parseColor("#FFFFFF")
+                colorStroke = Color.parseColor("#261E3A8A")
             }
             2 -> {
-                colorBg = Color.parseColor("#14091D")
-                colorAccent = Color.parseColor("#FF4D94")
-                colorSurface = Color.parseColor("#241233")
-                colorStroke = Color.parseColor("#45FF4D94")
+                colorBg = Color.parseColor("#F5F6F8")
+                colorAccent = Color.parseColor("#2563EB")
+                colorSurface = Color.parseColor("#FFFFFF")
+                colorStroke = Color.parseColor("#262563EB")
             }
             else -> {
-                colorBg = Color.parseColor("#161124")
-                colorAccent = Color.parseColor("#D8F54A")
-                colorSurface = Color.parseColor("#241D35")
-                colorStroke = Color.parseColor("#40D8F54A")
+                colorBg = Color.parseColor("#F4F6FA")
+                colorAccent = Color.parseColor("#2B4C7E")
+                colorSurface = Color.parseColor("#FFFFFF")
+                colorStroke = Color.parseColor("#282B4C7E")
             }
         }
 
         binding.playerRoot.setBackgroundColor(colorBg)
-        binding.btnBack.imageTintList = ColorStateList.valueOf(colorAccent)
-        binding.btnPlayPause.backgroundTintList = ColorStateList.valueOf(colorAccent)
-        binding.btnPlayPause.imageTintList = ColorStateList.valueOf(Color.BLACK)
-        binding.btnPrev.imageTintList = ColorStateList.valueOf(Color.WHITE)
-        binding.btnNext.imageTintList = ColorStateList.valueOf(Color.WHITE)
+        binding.tvHeaderMode.setTextColor(colorMuted)
+        binding.tvTitle.setTextColor(colorDarkText)
+        binding.tvArtist.setTextColor(colorMuted)
+        binding.tvCurrent.setTextColor(colorMuted)
+        binding.tvTotal.setTextColor(colorMuted)
+        binding.btnBack.imageTintList = ColorStateList.valueOf(colorDarkText)
+        binding.btnLikeCard.setCardBackgroundColor(colorSurface)
+        binding.btnLikeCard.strokeColor = colorStroke
+        updateLikeIcon(PlayerManager.currentSong.value?.let { PlayerManager.isLiked(it) } == true)
+
+        binding.cardPlayPause.setCardBackgroundColor(colorAccent)
+        binding.btnPlayPause.imageTintList = ColorStateList.valueOf(Color.WHITE)
+        binding.btnPrev.imageTintList = ColorStateList.valueOf(colorDarkText)
+        binding.btnNext.imageTintList = ColorStateList.valueOf(colorDarkText)
+        binding.btnShuffle.setTextColor(colorDarkText)
+        binding.btnRepeat.setTextColor(colorDarkText)
+
         binding.seekBar.progressTintList = ColorStateList.valueOf(colorAccent)
         binding.seekBar.thumbTintList = ColorStateList.valueOf(colorAccent)
+        binding.seekBar.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
 
-        (topCoverCard as? com.google.android.material.card.MaterialCardView)?.apply {
+        binding.btnSaveBest.setTextColor(colorAccent)
+        binding.btnSleepTimer.setTextColor(colorDarkText)
+        binding.btnSwitchCover.setTextColor(colorMuted)
+
+        topCoverCard?.apply {
             setCardBackgroundColor(colorSurface)
             strokeColor = colorStroke
         }
@@ -362,14 +403,12 @@ class PlayerActivity : AppCompatActivity() {
             coverModeActive = !coverModeActive
             topCoverCard?.let { card ->
                 val size = if (coverModeActive) {
-                    (resources.displayMetrics.widthPixels * 0.62f).toInt().coerceAtLeast(340)
+                    (resources.displayMetrics.widthPixels * 0.58f).toInt().coerceAtLeast(320)
                 } else {
-                    (resources.displayMetrics.widthPixels * 0.50f).toInt().coerceAtLeast(280)
+                    (resources.displayMetrics.widthPixels * 0.48f).toInt().coerceAtLeast(270)
                 }
                 card.layoutParams = LinearLayout.LayoutParams(size, size).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = 14
-                    bottomMargin = 10
                 }
             }
             Toast.makeText(
@@ -403,6 +442,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
     }
+
     private fun showSleepTimerDialog() {
         val labels = arrayOf("10 Menit", "15 Menit", "30 Menit", "60 Menit", "Matikan Timer")
         val minutes = listOf(10, 15, 30, 60, 0)
@@ -449,7 +489,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (which == 0) {
                     val input = EditText(this).apply {
                         hint = "Nama playlist baru..."
-                        setTextColor(Color.WHITE)
+                        setTextColor(colorDarkText)
                         setHintTextColor(colorMuted)
                         setPadding(48, 32, 48, 32)
                     }
@@ -528,18 +568,22 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun updateLikeIcon(liked: Boolean) {
         binding.tvHeart.text = if (liked) "♥" else "♡"
-        binding.tvHeart.setTextColor(if (liked) Color.parseColor("#FF5C8A") else Color.WHITE)
+        binding.tvHeart.setTextColor(if (liked) Color.parseColor("#E11D48") else colorDarkText)
     }
 
     private fun setupLyricsPanel() {
         lyricsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.VISIBLE
-            setBackgroundColor(Color.TRANSPARENT)
-            setPadding(8, 4, 8, 4)
+            background = GradientDrawable().apply {
+                cornerRadius = 36f
+                setColor(colorSurface)
+                setStroke(2, colorStroke)
+            }
+            setPadding(16, 10, 16, 10)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.22f).toInt().coerceAtLeast(180)
+                (resources.displayMetrics.heightPixels * 0.21f).toInt().coerceAtLeast(170)
             ).apply {
                 topMargin = 4
                 bottomMargin = 6
@@ -573,7 +617,7 @@ class PlayerActivity : AppCompatActivity() {
         fun makeOffsetBtn(label: String, deltaMs: Long): Button {
             return Button(this, null, android.R.attr.borderlessButtonStyle).apply {
                 text = label
-                setTextColor(Color.WHITE)
+                setTextColor(colorDarkText)
                 textSize = 11.5f
                 isAllCaps = false
                 minWidth = 0
@@ -688,7 +732,7 @@ class PlayerActivity : AppCompatActivity() {
                     null
                 }
             }.getOrNull() ?: runCatching {
-                val q = URLEncoder.encode("$title $artist", "UTF-8")
+                val q = URLEncoder.encode("$title$artist", "UTF-8")
                 val url = "https://lrclib.net/api/search?q=$q"
                 val req = Request.Builder()
                     .url(url)
@@ -750,10 +794,10 @@ class PlayerActivity : AppCompatActivity() {
         for (i in 0 until lyricsContainer.childCount) {
             val tv = lyricsContainer.getChildAt(i) as? TextView ?: continue
             val isCurrent = i == safeIdx
-            tv.setTextColor(if (isCurrent) colorAccent else Color.parseColor("#B8B2C8"))
+            tv.setTextColor(if (isCurrent) colorAccent else colorMuted)
             tv.textSize = if (isCurrent) 20.5f else 16.5f
             tv.setTypeface(tv.typeface, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
-            tv.alpha = if (isCurrent) 1f else 0.78f
+            tv.alpha = if (isCurrent) 1f else 0.85f
         }
 
         val targetChild = lyricsContainer.getChildAt(safeIdx) ?: return
