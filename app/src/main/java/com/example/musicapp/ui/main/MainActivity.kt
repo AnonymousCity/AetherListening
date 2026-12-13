@@ -1173,7 +1173,7 @@ class MainActivity : AppCompatActivity() {
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
                 .setTitle("AetherListening v${BuildConfig.VERSION_NAME}")
-                .setMessage("Pemutar musik Official Music dengan tema Light Neumorphic, Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Info Update Rilis.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setMessage("Pemutar musik Official Music dengan tema Light Neumorphic, Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Info Update Rilis.\n\nDikembangkan oleh AnonymousCity.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
@@ -1388,7 +1388,7 @@ class MainActivity : AppCompatActivity() {
 
         val baseName = firebaseUser?.displayName?.takeIf { it.isNotBlank() }
             ?: prefs.getString("display_name", null)?.takeIf { it.isNotBlank() }
-            ?: "Rakhan Alfiansyah"
+            ?: "AnonymousCity"
         val name = PlayerManager.getAccountProfileName(baseName)
         val email = prefs.getString("email", null)?.takeIf { it.isNotBlank() }
             ?: firebaseUser?.email?.takeIf { it.isNotBlank() } ?: "listener@aether.app"
