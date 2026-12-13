@@ -78,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     private val viewModel: MainViewModel by viewModels()
     private lateinit var adapter: SongAdapter
     private lateinit var suggestionsBox: LinearLayout
+    private var musicSubTabsBar: LinearLayout? = null
+    private var currentMusicSubTab: Int = 0
     private var suggestJob: Job? = null
     private var activePlaylistName: String = "Best Song"
     private var currentTabIndex: Int = 0
@@ -87,12 +89,13 @@ class MainActivity : AppCompatActivity() {
     private var realtimeTopDaily: List<Song> = emptyList()
     private var searchResultsCache: List<Song> = emptyList()
 
-    private var colorBg = Color.parseColor("#0E0B16")
-    private var colorAccent = Color.parseColor("#D8F54A")
-    private var colorSurface = Color.parseColor("#1A1528")
-    private var colorBanner = Color.parseColor("#C3A6FF")
-    private var colorStroke = Color.parseColor("#38D8F54A")
-    private val colorMuted = Color.parseColor("#9A93A8")
+    private var colorBg = Color.parseColor("#F4F6FA")
+    private var colorAccent = Color.parseColor("#2B4C7E")
+    private var colorSurface = Color.parseColor("#FFFFFF")
+    private var colorBanner = Color.parseColor("#E3EAF4")
+    private var colorStroke = Color.parseColor("#282B4C7E")
+    private val colorDarkText = Color.parseColor("#1A202C")
+    private val colorMuted = Color.parseColor("#64748B")
 
     private val updateHttpClient = OkHttpClient.Builder()
         .callTimeout(Duration.ofSeconds(6))
@@ -132,6 +135,7 @@ class MainActivity : AppCompatActivity() {
 
         setupSettingsActions()
         setupLiveSearchSuggestions()
+        setupMusicSubTabs()
 
         adapter = SongAdapter { _, pos ->
             val currentList = adapter.currentList.toList()
@@ -280,6 +284,99 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupMusicSubTabs() {
+        val parent = binding.contentMain
+        val rvIdx = parent.indexOfChild(binding.rvResults)
+        if (rvIdx < 0) return
+
+        val labels = listOf("Songs", "Playlist", "Artist", "Album")
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            setPadding(4, 6, 4, 14)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        labels.forEachIndexed { idx, label ->
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setPadding(4, 10, 4, 6)
+                setOnClickListener {
+                    currentMusicSubTab = idx
+                    refreshMusicSubTabsContent()
+                }
+            }
+            val tv = TextView(this).apply {
+                tag = "subtab_text_$idx"
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+            }
+            val indicator = View(this).apply {
+                tag = "subtab_line_$idx"
+                layoutParams = LinearLayout.LayoutParams(54, 6).apply {
+                    topMargin = 8
+                }
+            }
+            col.addView(tv)
+            col.addView(indicator)
+            bar.addView(col)
+        }
+
+        parent.addView(bar, rvIdx)
+        musicSubTabsBar = bar
+    }
+
+    private fun refreshMusicSubTabsContent() {
+        val bar = musicSubTabsBar ?: return
+        for (i in 0..3) {
+            val tv = bar.findViewWithTag<TextView>("subtab_text_$i")
+            val line = bar.findViewWithTag<View>("subtab_line_$i")
+            val selected = i == currentMusicSubTab
+            tv?.setTextColor(if (selected) colorAccent else colorMuted)
+            tv?.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            line?.background = GradientDrawable().apply {
+                cornerRadius = 6f
+                setColor(if (selected) colorAccent else Color.TRANSPARENT)
+            }
+        }
+
+        val baseSongs = buildList {
+            addAll(PlayerManager.getSongsInPlaylist(activePlaylistName))
+            addAll(PlayerManager.getSavedSongs("liked_songs"))
+            addAll(PlayerManager.queue())
+            addAll(realtimeTopDaily)
+        }.distinctBy { it.id }
+
+        when (currentMusicSubTab) {
+            0 -> {
+                binding.tvSectionTitle.text = "Music list · Songs (${baseSongs.size})"
+                adapter.submit(baseSongs)
+            }
+            1 -> {
+                val plSongs = PlayerManager.getSongsInPlaylist(activePlaylistName)
+                val list = plSongs.ifEmpty { baseSongs }
+                binding.tvSectionTitle.text = "Music list · Playlist: $activePlaylistName (${list.size}) ⌄"
+                adapter.submit(list)
+            }
+            2 -> {
+                val byArtist = baseSongs.sortedBy { it.artist.lowercase(Locale.ROOT) }
+                val artistCount = byArtist.map { it.artist.trim() }.filter { it.isNotEmpty() }.distinct().size
+                binding.tvSectionTitle.text = "Music list · Artist ($artistCount artis)"
+                adapter.submit(byArtist)
+            }
+            3 -> {
+                val byAlbum = baseSongs.distinctBy { "${it.artist.lowercase(Locale.ROOT)}_${it.title.lowercase(Locale.ROOT)}" }
+                binding.tvSectionTitle.text = "Music list · Album (${byAlbum.size})"
+                adapter.submit(byAlbum)
+            }
+        }
+    }
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -388,7 +485,7 @@ class MainActivity : AppCompatActivity() {
         })
         container.addView(TextView(this).apply {
             text = info.title
-            setTextColor(Color.WHITE)
+            setTextColor(colorDarkText)
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, 12)
@@ -401,7 +498,7 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(TextView(this).apply {
             text = info.notes
-            setTextColor(Color.parseColor("#ECE9F2"))
+            setTextColor(colorDarkText)
             textSize = 13.5f
         })
         container.addView(scroll)
@@ -438,6 +535,7 @@ class MainActivity : AppCompatActivity() {
         }
         return false
     }
+
     private fun loadGenreRecommendations() {
         val (vibeLabel, rawQuery) = PlayerManager.getRecommendationQueryForCurrentSong()
         val query = OfficialMusicFilter.enhanceQuery(rawQuery)
@@ -489,31 +587,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyAppTheme(themeIndex: Int) {
         val themes = arrayOf(
-            "Tema Gelap Aether · Aksen Neon Lime",
-            "AMOLED Cyber Pitch · Aksen Electric Cyan",
-            "Deep Purple Ryze · Aksen Magenta Rose"
+            "Light Neumorphic · Aksen Royal Blue",
+            "Soft Ice Slate · Aksen Deep Navy",
+            "Warm Porcelain · Aksen Cobalt Blue"
         )
         when (themeIndex) {
             1 -> {
-                colorBg = Color.parseColor("#05070B")
-                colorAccent = Color.parseColor("#00F0FF")
-                colorSurface = Color.parseColor("#0E1520")
-                colorBanner = Color.parseColor("#70E1FF")
-                colorStroke = Color.parseColor("#4500F0FF")
+                colorBg = Color.parseColor("#EEF2F7")
+                colorAccent = Color.parseColor("#1E3A8A")
+                colorSurface = Color.parseColor("#FFFFFF")
+                colorBanner = Color.parseColor("#DCE6F5")
+                colorStroke = Color.parseColor("#261E3A8A")
             }
             2 -> {
-                colorBg = Color.parseColor("#14091D")
-                colorAccent = Color.parseColor("#FF4D94")
-                colorBanner = Color.parseColor("#FFB3D1")
-                colorSurface = Color.parseColor("#241233")
-                colorStroke = Color.parseColor("#45FF4D94")
+                colorBg = Color.parseColor("#F5F6F8")
+                colorAccent = Color.parseColor("#2563EB")
+                colorSurface = Color.parseColor("#FFFFFF")
+                colorBanner = Color.parseColor("#E2E8F0")
+                colorStroke = Color.parseColor("#262563EB")
             }
             else -> {
-                colorBg = Color.parseColor("#0E0B16")
-                colorAccent = Color.parseColor("#D8F54A")
-                colorSurface = Color.parseColor("#1B152A")
-                colorBanner = Color.parseColor("#C3A6FF")
-                colorStroke = Color.parseColor("#40D8F54A")
+                colorBg = Color.parseColor("#F4F6FA")
+                colorAccent = Color.parseColor("#2B4C7E")
+                colorSurface = Color.parseColor("#FFFFFF")
+                colorBanner = Color.parseColor("#E3EAF4")
+                colorStroke = Color.parseColor("#282B4C7E")
             }
         }
 
@@ -523,9 +621,18 @@ class MainActivity : AppCompatActivity() {
         binding.root.setBackgroundColor(colorBg)
         binding.tvAppearanceSub.text = themes[themeIndex.coerceIn(0, 2)]
 
+        binding.tvHeaderName.setTextColor(colorDarkText)
+        binding.tvProfileName.setTextColor(colorDarkText)
+        binding.tvProfileEmail.setTextColor(colorMuted)
+        binding.tvSectionTitle.setTextColor(colorDarkText)
+        binding.etSearch.setTextColor(colorDarkText)
+        binding.etSearch.setHintTextColor(colorMuted)
+
         binding.cardHeaderAvatar.strokeColor = colorAccent
         binding.btnSpotifyConnect.backgroundTintList = ColorStateList.valueOf(colorAccent)
+        binding.btnSpotifyConnect.setTextColor(Color.WHITE)
         binding.btnLogout.backgroundTintList = ColorStateList.valueOf(colorAccent)
+        binding.btnLogout.setTextColor(Color.WHITE)
         binding.cardDiscover.setCardBackgroundColor(colorBanner)
         binding.progressBar.indeterminateTintList = ColorStateList.valueOf(colorAccent)
         binding.bottomNavCard.setCardBackgroundColor(colorSurface)
@@ -534,9 +641,13 @@ class MainActivity : AppCompatActivity() {
 
         (binding.miniPlayer.root as? MaterialCardView)?.apply {
             setCardBackgroundColor(colorSurface)
-            strokeColor = colorAccent
+            strokeColor = colorStroke
             strokeWidth = 2
         }
+        binding.miniPlayer.tvTitle.setTextColor(colorDarkText)
+        binding.miniPlayer.tvArtist.setTextColor(colorMuted)
+        binding.miniPlayer.btnPlayPause.imageTintList = ColorStateList.valueOf(colorAccent)
+        binding.miniPlayer.btnNext.imageTintList = ColorStateList.valueOf(colorAccent)
 
         styleAllCardsRecursively(binding.profileContainer)
         listOf(binding.btnTopSearch, binding.btnTopLiked, binding.searchBoxCard).forEach { card ->
@@ -555,6 +666,12 @@ class MainActivity : AppCompatActivity() {
             view.setCardBackgroundColor(colorSurface)
             view.strokeColor = colorStroke
             view.strokeWidth = 2
+        }
+        if (view is TextView && view.id != R.id.btn_logout && view.id != R.id.btn_spotify_connect) {
+            val currentColor = view.currentTextColor
+            if (currentColor == Color.WHITE || currentColor == Color.parseColor("#ECE9F2")) {
+                view.setTextColor(colorDarkText)
+            }
         }
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
@@ -578,7 +695,7 @@ class MainActivity : AppCompatActivity() {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 56f
                 setColor(colorSurface)
-                setStroke(3, colorAccent)
+                setStroke(2, colorAccent)
             }
             dialog.window?.setBackgroundDrawable(bg)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colorAccent)
@@ -674,7 +791,7 @@ class MainActivity : AppCompatActivity() {
             }
             val labelTv = TextView(this).apply {
                 this.text = text
-                setTextColor(Color.WHITE)
+                setTextColor(colorDarkText)
                 textSize = 15f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -694,7 +811,6 @@ class MainActivity : AppCompatActivity() {
             suggestionsBox.addView(row)
         }
     }
-
     private fun showPlaylistManagerDialog() {
         val playlists = PlayerManager.getPlaylistNames()
         val likedCount = PlayerManager.getSavedSongs("liked_songs").size
@@ -716,6 +832,7 @@ class MainActivity : AppCompatActivity() {
                 else -> {
                     val chosen = playlists[which - 3]
                     activePlaylistName = chosen
+                    currentMusicSubTab = 1
                     openNamedPlaylist(chosen)
                 }
             }
@@ -735,7 +852,7 @@ class MainActivity : AppCompatActivity() {
                 0 -> {
                     val input = EditText(this).apply {
                         setText(activePlaylistName)
-                        setTextColor(Color.WHITE)
+                        setTextColor(colorDarkText)
                         setPadding(48, 36, 48, 36)
                     }
                     val dlg = AlertDialog.Builder(this)
@@ -777,7 +894,7 @@ class MainActivity : AppCompatActivity() {
                 3 -> {
                     selectTab(0)
                     val recent = OfficialMusicFilter.filterOfficialSongs(
-PlayerManager.recentHistory.value.orEmpty()
+                        PlayerManager.recentHistory.value.orEmpty()
                     )
                     binding.tvSectionTitle.text = "↻ Riwayat Putar Terakhir (${recent.size} lagu)"
                     adapter.submit(recent)
@@ -785,10 +902,11 @@ PlayerManager.recentHistory.value.orEmpty()
             }
         }
     }
+
     private fun showCreatePlaylistFromMainDialog() {
         val input = EditText(this).apply {
             hint = "Masukkan nama playlist baru..."
-            setTextColor(Color.WHITE)
+            setTextColor(colorDarkText)
             setHintTextColor(colorMuted)
             setPadding(48, 36, 48, 36)
         }
@@ -800,6 +918,7 @@ PlayerManager.recentHistory.value.orEmpty()
                 if (name.isNotEmpty()) {
                     PlayerManager.createCustomPlaylist(name)
                     activePlaylistName = name
+                    currentMusicSubTab = 1
                     PlayerManager.currentSong.value?.let { current ->
                         PlayerManager.addSongToNamedPlaylist(name, current)
                     }
@@ -816,7 +935,7 @@ PlayerManager.recentHistory.value.orEmpty()
     private fun openNamedPlaylist(name: String) {
         selectTab(2)
         val songs = PlayerManager.getSongsInPlaylist(name)
-        binding.tvSectionTitle.text = "◈ Playlist · $name (${songs.size} lagu) ⌄"
+        binding.tvSectionTitle.text = "Music list · Playlist: $name (${songs.size}) ⌄"
         if (songs.isNotEmpty()) {
             adapter.submit(songs)
         } else {
@@ -855,7 +974,7 @@ PlayerManager.recentHistory.value.orEmpty()
     private fun showChangeNameDialog() {
         val input = EditText(this).apply {
             setText(binding.tvHeaderName.text)
-            setTextColor(Color.WHITE)
+            setTextColor(colorDarkText)
             setPadding(48, 36, 48, 36)
         }
         val dialog = AlertDialog.Builder(this)
@@ -906,6 +1025,7 @@ PlayerManager.recentHistory.value.orEmpty()
                         mutedColor = colorMuted
                     ) { importedSongs, plName ->
                         activePlaylistName = plName
+                        currentMusicSubTab = 1
                         selectTab(2)
                         adapter.submit(importedSongs)
                     }
@@ -936,6 +1056,7 @@ PlayerManager.recentHistory.value.orEmpty()
                         mutedColor = colorMuted
                     ) { importedSongs, plName ->
                         activePlaylistName = plName
+                        currentMusicSubTab = 1
                         selectTab(2)
                         adapter.submit(importedSongs)
                     }
@@ -969,9 +1090,9 @@ PlayerManager.recentHistory.value.orEmpty()
         }
         binding.setAppearance.setOnClickListener {
             val themes = arrayOf(
-                "✦  Tema Gelap Aether · Aksen Neon Lime",
-                "◈  AMOLED Cyber Pitch · Aksen Electric Cyan",
-                "❖  Deep Purple Ryze · Aksen Magenta Rose"
+                "✦  Light Neumorphic · Aksen Royal Blue",
+                "◈  Soft Ice Slate · Aksen Deep Navy",
+                "❖  Warm Porcelain · Aksen Cobalt Blue"
             )
             showModernDialog("Tampilan & Tema Aplikasi", themes) { i ->
                 applyAppTheme(i)
@@ -994,8 +1115,8 @@ PlayerManager.recentHistory.value.orEmpty()
         }
         binding.setAbout.setOnClickListener {
             val dialog = AlertDialog.Builder(this)
-                .setTitle("AetherListening v2.3")
-                .setMessage("Pemutar musik Official Music dengan Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Info Update Rilis.\n\nDikembangkan oleh Rakhan Alfiansyah.")
+                .setTitle("AetherListening v${BuildConfig.VERSION_NAME}")
+                .setMessage("Pemutar musik Official Music dengan tema Light Neumorphic, Rekomendasi Genre, Vocal Sync Lyrics, Import Spotify, XAPK PC, dan Info Update Rilis.\n\nDikembangkan oleh Rakhan Alfiansyah.")
                 .setPositiveButton("Tutup", null)
                 .create()
             styleDialogWindow(dialog)
@@ -1025,7 +1146,7 @@ PlayerManager.recentHistory.value.orEmpty()
 
         container.addView(TextView(this).apply {
             text = "Suara & Vibe Kamu"
-            setTextColor(Color.WHITE)
+            setTextColor(colorDarkText)
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 6, 0, 16)
@@ -1082,9 +1203,9 @@ PlayerManager.recentHistory.value.orEmpty()
                 setStroke(2, colorStroke)
             }
             btnMonthly.background = if (!yearlyMode) activeBg else inactiveBg
-            btnMonthly.setTextColor(if (!yearlyMode) Color.BLACK else Color.WHITE)
+            btnMonthly.setTextColor(if (!yearlyMode) Color.WHITE else colorDarkText)
             btnYearly.background = if (yearlyMode) activeBg else inactiveBg
-            btnYearly.setTextColor(if (yearlyMode) Color.BLACK else Color.WHITE)
+            btnYearly.setTextColor(if (yearlyMode) Color.WHITE else colorDarkText)
 
             bodyBox.removeAllViews()
 
@@ -1105,7 +1226,7 @@ PlayerManager.recentHistory.value.orEmpty()
             })
             statCard.addView(TextView(this).apply {
                 text = "${summary.totalMinutes} Menit Didengar  ·  ${summary.totalPlays}x Pemutaran"
-                setTextColor(Color.WHITE)
+                setTextColor(colorDarkText)
                 textSize = 13f
                 setPadding(0, 8, 0, 0)
             })
@@ -1133,7 +1254,7 @@ PlayerManager.recentHistory.value.orEmpty()
                     }
                     row.addView(TextView(this).apply {
                         text = "▪  $genreName"
-                        setTextColor(Color.WHITE)
+                        setTextColor(colorDarkText)
                         textSize = 13.5f
                         typeface = Typeface.DEFAULT_BOLD
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1150,7 +1271,7 @@ PlayerManager.recentHistory.value.orEmpty()
 
             bodyBox.addView(TextView(this).apply {
                 text = "✦ LAGU PALING SERING DIPUTAR"
-                setTextColor(colorAccent)
+           setTextColor(colorAccent)
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
                 setPadding(4, 22, 0, 10)
@@ -1166,7 +1287,7 @@ PlayerManager.recentHistory.value.orEmpty()
                 summary.topSongs.forEachIndexed { idx, (song, plays) ->
                     bodyBox.addView(TextView(this).apply {
                         text = "#${idx + 1}  ${song.title} — ${song.artist} (${plays}x)"
-                        setTextColor(Color.WHITE)
+                        setTextColor(colorDarkText)
                         textSize = 13f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
@@ -1196,6 +1317,7 @@ PlayerManager.recentHistory.value.orEmpty()
     }
 
     private fun showLikedCollection() {
+        currentMusicSubTab = 0
         selectTab(2)
         val liked = PlayerManager.getSavedSongs("liked_songs")
         binding.tvSectionTitle.text = "♥ Koleksi · Disukai (${liked.size} lagu) ⌄"
@@ -1237,7 +1359,7 @@ PlayerManager.recentHistory.value.orEmpty()
             card.setCardBackgroundColor(if (active) colorAccent else colorSurface)
             card.strokeColor = if (active) colorAccent else colorStroke
             card.strokeWidth = 2
-            texts[i].setTextColor(if (active) Color.BLACK else Color.WHITE)
+            texts[i].setTextColor(if (active) Color.WHITE else colorDarkText)
         }
     }
 
@@ -1249,9 +1371,10 @@ PlayerManager.recentHistory.value.orEmpty()
         navCards.forEachIndexed { i, card ->
             val active = i == index
             card.setCardBackgroundColor(if (active) colorAccent else Color.TRANSPARENT)
-            navIcons[i].imageTintList = ColorStateList.valueOf(if (active) Color.BLACK else colorMuted)
+            navIcons[i].imageTintList = ColorStateList.valueOf(if (active) Color.WHITE else colorMuted)
         }
         if (::suggestionsBox.isInitialized) suggestionsBox.visibility = View.GONE
+        musicSubTabsBar?.visibility = if (index == 2) View.VISIBLE else View.GONE
 
         when (index) {
             0 -> {
@@ -1282,13 +1405,7 @@ PlayerManager.recentHistory.value.orEmpty()
                 binding.homeHeaderGroup.visibility = View.VISIBLE
                 binding.cardDiscover.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.GONE
-
-                val playlistSongs = PlayerManager.getSongsInPlaylist(activePlaylistName)
-                val liked = PlayerManager.getSavedSongs("liked_songs")
-                val listToShow = playlistSongs.ifEmpty { liked }
-                binding.tvSectionTitle.text = "◈ Playlist · $activePlaylistName (${listToShow.size} lagu) ⌄"
-                if (listToShow.isNotEmpty()) adapter.submit(listToShow)
-                else adapter.submit(PlayerManager.queue().ifEmpty { realtimeTopDaily })
+                refreshMusicSubTabsContent()
             }
             3 -> {
                 binding.contentMain.visibility = View.GONE
