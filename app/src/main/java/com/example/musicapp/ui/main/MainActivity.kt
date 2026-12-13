@@ -159,48 +159,59 @@ class MainActivity : AppCompatActivity() {
         binding.headerUserBox.setOnClickListener(avatarClick)
         binding.rowEditAvatar.setOnClickListener(avatarClick)
 
-        binding.btnTopSearch.setOnClickListener { selectTab(1) }
         binding.btnTopLiked.setOnClickListener { showLikedCollection() }
         binding.btnSpotifyConnect.setOnClickListener { showPlaylistManagerDialog() }
+        binding.tvShowMore.setOnClickListener {
+            highlightChip(1)
+            loadRealtimeDailyCategory("Trending Songs official audio", "Popular")
+        }
 
         binding.tvSectionTitle.setOnClickListener {
             if (currentTabIndex == 2) showPlaylistManagerDialog()
         }
 
+        // Tab Home: Recently (0), Popular (1), Similar (2)
         binding.chipAll.setOnClickListener {
             highlightChip(0)
-            loadGenreRecommendations()
-        }
-        binding.chipNew.setOnClickListener {
-            highlightChip(1)
-            loadRealtimeDailyCategory("New Release Music official audio 2025 2026", "Rekomendasi · Rilis Terbaru")
-        }
-        binding.chipTrending.setOnClickListener {
-            highlightChip(2)
-            loadRealtimeDailyCategory("Trending Songs official audio", "Rekomendasi · Sedang Naik")
-        }
-        binding.chipTop.setOnClickListener {
-            highlightChip(3)
-            loadRealtimeDailyCategory("Billboard Hot 100 official audio", "Rekomendasi · Populer")
-        }
-
-        val playQuickRewindAndMix = View.OnClickListener {
-            val anchor = PlayerManager.currentSong.value ?: PlayerManager.recentHistory.value?.firstOrNull()
-            if (realtimeDiscoverWeekly.isNotEmpty()) {
-                val combined = if (anchor != null && realtimeDiscoverWeekly.none { it.id == anchor.id }) {
-                    listOf(anchor) + realtimeDiscoverWeekly
-                } else {
-                    realtimeDiscoverWeekly
-                }
-                PlayerManager.play(combined, 0)
-                val (vibe, _) = PlayerManager.getRecommendationQueryForCurrentSong()
-                Toast.makeText(this, "Lanjutkan & Mix · $vibe", Toast.LENGTH_SHORT).show()
+            val recent = OfficialMusicFilter.filterOfficialSongs(
+                PlayerManager.recentHistory.value.orEmpty()
+            )
+            if (recent.isNotEmpty()) {
+                adapter.submit(recent)
             } else {
                 loadGenreRecommendations()
             }
         }
-        binding.cardDiscover.setOnClickListener(playQuickRewindAndMix)
-        binding.btnBannerPlay.setOnClickListener(playQuickRewindAndMix)
+        binding.chipTrending.setOnClickListener {
+            highlightChip(1)
+            loadRealtimeDailyCategory("Trending Songs official audio", "Popular")
+        }
+        binding.chipNew.setOnClickListener {
+            highlightChip(2)
+            loadGenreRecommendations()
+        }
+
+        // 2 Kartu Music Trending (Kiri & Kanan)
+        val playTrendingLeft = View.OnClickListener {
+            if (realtimeDiscoverWeekly.isNotEmpty()) {
+                PlayerManager.play(realtimeDiscoverWeekly, 0)
+            } else {
+                loadGenreRecommendations()
+            }
+        }
+        val playTrendingRight = View.OnClickListener {
+            if (realtimeTopDaily.size > 1) {
+                PlayerManager.play(realtimeTopDaily, 1)
+            } else if (realtimeTopDaily.isNotEmpty()) {
+                PlayerManager.play(realtimeTopDaily, 0)
+            } else {
+                loadGenreRecommendations()
+            }
+        }
+        binding.cardDiscover.setOnClickListener(playTrendingLeft)
+        binding.btnBannerPlay.setOnClickListener(playTrendingLeft)
+        binding.cardTrendingSecond.setOnClickListener(playTrendingRight)
+        binding.btnTrendSecondPlay.setOnClickListener(playTrendingRight)
 
         binding.navHomeCard.setOnClickListener { selectTab(0) }
         binding.navSearchCard.setOnClickListener { selectTab(1) }
@@ -227,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.results.collect { songs ->
                     val officialSongs = OfficialMusicFilter.filterOfficialSongs(songs)
                     searchResultsCache = officialSongs
-                    if (currentTabIndex == 1) {
+                    if (currentTabIndex == 1 || (currentTabIndex == 0 && binding.etSearch.text?.isNotBlank() == true)) {
                         adapter.submit(officialSongs)
                     }
                 }
@@ -246,7 +257,7 @@ class MainActivity : AppCompatActivity() {
         }
         PlayerManager.recentHistory.observe(this) { history ->
             val officialHistory = OfficialMusicFilter.filterOfficialSongs(history)
-            if (currentTabIndex == 0 && currentChipIndex == 0 && realtimeTopDaily.isEmpty() && officialHistory.isNotEmpty()) {
+            if (currentTabIndex == 0 && currentChipIndex == 0 && officialHistory.isNotEmpty()) {
                 adapter.submit(officialHistory)
             }
         }
@@ -269,7 +280,7 @@ class MainActivity : AppCompatActivity() {
                 Glide.with(this).load(song.coverUrl).into(binding.ivBannerCover)
                 Glide.with(this).load(song.coverUrl).into(binding.miniPlayer.ivCover)
             }
-            if (currentTabIndex == 0 && currentChipIndex == 0) {
+            if (currentTabIndex == 0 && currentChipIndex == 2) {
                 loadGenreRecommendations()
             }
         }
@@ -293,7 +304,7 @@ class MainActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
-            setPadding(4, 6, 4, 14)
+            setPadding(12, 4, 12, 12)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -305,7 +316,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setPadding(4, 10, 4, 6)
+                setPadding(4, 8, 4, 6)
                 setOnClickListener {
                     currentMusicSubTab = idx
                     refreshMusicSubTabsContent()
@@ -355,24 +366,23 @@ class MainActivity : AppCompatActivity() {
 
         when (currentMusicSubTab) {
             0 -> {
-                binding.tvSectionTitle.text = "Music list · Songs (${baseSongs.size})"
+                binding.tvSectionTitle.text = "Music list"
                 adapter.submit(baseSongs)
             }
             1 -> {
                 val plSongs = PlayerManager.getSongsInPlaylist(activePlaylistName)
                 val list = plSongs.ifEmpty { baseSongs }
-                binding.tvSectionTitle.text = "Music list · Playlist: $activePlaylistName (${list.size}) ⌄"
+                binding.tvSectionTitle.text = "Music list · $activePlaylistName ⌄"
                 adapter.submit(list)
             }
             2 -> {
                 val byArtist = baseSongs.sortedBy { it.artist.lowercase(Locale.ROOT) }
-                val artistCount = byArtist.map { it.artist.trim() }.filter { it.isNotEmpty() }.distinct().size
-                binding.tvSectionTitle.text = "Music list · Artist ($artistCount artis)"
+                binding.tvSectionTitle.text = "Music list · Artist"
                 adapter.submit(byArtist)
             }
             3 -> {
                 val byAlbum = baseSongs.distinctBy { "${it.artist.lowercase(Locale.ROOT)}_${it.title.lowercase(Locale.ROOT)}" }
-                binding.tvSectionTitle.text = "Music list · Album (${byAlbum.size})"
+                binding.tvSectionTitle.text = "Music list · Album"
                 adapter.submit(byAlbum)
             }
         }
@@ -553,15 +563,33 @@ class MainActivity : AppCompatActivity() {
             realtimeDiscoverWeekly = finalList
             realtimeTopDaily = finalList
 
-            val art = anchorSong?.coverUrl?.takeIf { it.isNotBlank() }
-                ?: finalList.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
-            if (!art.isNullOrBlank()) {
-                Glide.with(this@MainActivity).load(art).into(binding.ivBannerCover)
+            val firstSong = anchorSong ?: finalList.firstOrNull()
+            val secondSong = finalList.getOrNull(1) ?: finalList.firstOrNull()
+
+            firstSong?.let { s ->
+                binding.tvTrendLeftTitle.text = s.title
+                binding.tvTrendLeftSub.text = s.artist
+                if (!s.coverUrl.isNullOrBlank()) {
+                    Glide.with(this@MainActivity).load(s.coverUrl).into(binding.ivBannerCover)
+                }
+            }
+            secondSong?.let { s ->
+                binding.tvTrendRightTitle.text = s.title
+                binding.tvTrendRightSub.text = s.artist
+                if (!s.coverUrl.isNullOrBlank()) {
+                    Glide.with(this@MainActivity).load(s.coverUrl).into(binding.ivTrendSecondCover)
+                }
             }
 
-            if (currentTabIndex == 0 && currentChipIndex == 0) {
-                binding.tvSectionTitle.text = "Rekomendasi · $vibeLabel"
-                adapter.submit(finalList)
+            if (currentTabIndex == 0 && binding.etSearch.text.isNullOrBlank()) {
+                val recent = OfficialMusicFilter.filterOfficialSongs(
+                    PlayerManager.recentHistory.value.orEmpty()
+                )
+                if (currentChipIndex == 0 && recent.isNotEmpty()) {
+                    adapter.submit(recent)
+                } else {
+                    adapter.submit(finalList)
+                }
             }
         }
     }
@@ -578,7 +606,6 @@ class MainActivity : AppCompatActivity() {
             if (officialOnly.isNotEmpty()) {
                 realtimeTopDaily = officialOnly
                 if (currentTabIndex == 0) {
-                    binding.tvSectionTitle.text = titleLabel
                     adapter.submit(officialOnly)
                 }
             }
@@ -621,19 +648,19 @@ class MainActivity : AppCompatActivity() {
         binding.root.setBackgroundColor(colorBg)
         binding.tvAppearanceSub.text = themes[themeIndex.coerceIn(0, 2)]
 
-        binding.tvHeaderName.setTextColor(colorDarkText)
+        binding.tvWelcomeHeading.setTextColor(colorDarkText)
+        binding.tvHeaderName.setTextColor(colorMuted)
         binding.tvProfileName.setTextColor(colorDarkText)
         binding.tvProfileEmail.setTextColor(colorMuted)
         binding.tvSectionTitle.setTextColor(colorDarkText)
         binding.etSearch.setTextColor(colorDarkText)
-        binding.etSearch.setHintTextColor(colorMuted)
+        binding.etSearch.setHintTextColor(Color.parseColor("#94A3B8"))
 
         binding.cardHeaderAvatar.strokeColor = colorAccent
         binding.btnSpotifyConnect.backgroundTintList = ColorStateList.valueOf(colorAccent)
         binding.btnSpotifyConnect.setTextColor(Color.WHITE)
         binding.btnLogout.backgroundTintList = ColorStateList.valueOf(colorAccent)
         binding.btnLogout.setTextColor(Color.WHITE)
-        binding.cardDiscover.setCardBackgroundColor(colorBanner)
         binding.progressBar.indeterminateTintList = ColorStateList.valueOf(colorAccent)
         binding.bottomNavCard.setCardBackgroundColor(colorSurface)
         binding.bottomNavCard.strokeColor = colorStroke
@@ -650,7 +677,7 @@ class MainActivity : AppCompatActivity() {
         binding.miniPlayer.btnNext.imageTintList = ColorStateList.valueOf(colorAccent)
 
         styleAllCardsRecursively(binding.profileContainer)
-        listOf(binding.btnTopSearch, binding.btnTopLiked, binding.searchBoxCard).forEach { card ->
+        listOf(binding.btnTopLiked, binding.searchBoxCard).forEach { card ->
             card.setCardBackgroundColor(colorSurface)
             card.strokeColor = colorStroke
             card.strokeWidth = 2
@@ -662,7 +689,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun styleAllCardsRecursively(view: View?) {
         if (view == null) return
-        if (view is MaterialCardView && view.id != R.id.card_discover) {
+        if (view is MaterialCardView && view.id != R.id.card_discover && view.id != R.id.card_trending_second) {
             view.setCardBackgroundColor(colorSurface)
             view.strokeColor = colorStroke
             view.strokeWidth = 2
@@ -726,7 +753,9 @@ class MainActivity : AppCompatActivity() {
                 suggestionsBox.visibility = View.GONE
                 val q = v.text.toString().trim()
                 if (q.isNotEmpty()) {
-                    binding.tvSectionTitle.text = "Official Music · \"$q\""
+                    binding.homeHeaderGroup.visibility = View.GONE
+                    binding.tvSectionTitle.visibility = View.VISIBLE
+                    binding.tvSectionTitle.text = "Hasil · \"$q\""
                     viewModel.search(OfficialMusicFilter.enhanceQuery(q))
                 }
                 true
@@ -738,6 +767,15 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val query = s?.toString()?.trim().orEmpty()
                 suggestJob?.cancel()
+                if (query.isEmpty()) {
+                    suggestionsBox.visibility = View.GONE
+                    if (currentTabIndex == 0) {
+                        binding.homeHeaderGroup.visibility = View.VISIBLE
+                        binding.tvSectionTitle.visibility = View.GONE
+                        adapter.submit(realtimeTopDaily)
+                    }
+                    return
+                }
                 if (query.length < 2 || binding.searchBoxCard.visibility != View.VISIBLE) {
                     suggestionsBox.visibility = View.GONE
                     return
@@ -779,7 +817,9 @@ class MainActivity : AppCompatActivity() {
                     binding.etSearch.setText(text)
                     binding.etSearch.setSelection(text.length)
                     suggestionsBox.visibility = View.GONE
-                    binding.tvSectionTitle.text = "Official Music · \"$text\""
+                    binding.homeHeaderGroup.visibility = View.GONE
+                    binding.tvSectionTitle.visibility = View.VISIBLE
+                    binding.tvSectionTitle.text = "Hasil · \"$text\""
                     viewModel.search(OfficialMusicFilter.enhanceQuery(text))
                 }
             }
@@ -896,7 +936,6 @@ class MainActivity : AppCompatActivity() {
                     val recent = OfficialMusicFilter.filterOfficialSongs(
                         PlayerManager.recentHistory.value.orEmpty()
                     )
-                    binding.tvSectionTitle.text = "↻ Riwayat Putar Terakhir (${recent.size} lagu)"
                     adapter.submit(recent)
                 }
             }
@@ -935,7 +974,7 @@ class MainActivity : AppCompatActivity() {
     private fun openNamedPlaylist(name: String) {
         selectTab(2)
         val songs = PlayerManager.getSongsInPlaylist(name)
-        binding.tvSectionTitle.text = "Music list · Playlist: $name (${songs.size}) ⌄"
+        binding.tvSectionTitle.text = "Music list · $name ⌄"
         if (songs.isNotEmpty()) {
             adapter.submit(songs)
         } else {
@@ -1271,7 +1310,7 @@ class MainActivity : AppCompatActivity() {
 
             bodyBox.addView(TextView(this).apply {
                 text = "✦ LAGU PALING SERING DIPUTAR"
-           setTextColor(colorAccent)
+                setTextColor(colorAccent)
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
                 setPadding(4, 22, 0, 10)
@@ -1320,7 +1359,7 @@ class MainActivity : AppCompatActivity() {
         currentMusicSubTab = 0
         selectTab(2)
         val liked = PlayerManager.getSavedSongs("liked_songs")
-        binding.tvSectionTitle.text = "♥ Koleksi · Disukai (${liked.size} lagu) ⌄"
+        binding.tvSectionTitle.text = "Music list · Disukai (${liked.size})"
         if (liked.isNotEmpty()) adapter.submit(liked)
         else Toast.makeText(this, "Belum ada lagu disukai. Tekan ♡ di Player!", Toast.LENGTH_SHORT).show()
     }
@@ -1352,14 +1391,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun highlightChip(selectedIndex: Int) {
         currentChipIndex = selectedIndex
-        val cards = listOf(binding.chipAll, binding.chipNew, binding.chipTrending, binding.chipTop)
-        val texts = listOf(binding.tvChipAll, binding.tvChipNew, binding.tvChipTrending, binding.tvChipTop)
-        cards.forEachIndexed { i, card ->
+        val texts = listOf(binding.tvChipAll, binding.tvChipTrending, binding.tvChipNew)
+        val inds = listOf(binding.indChipAll, binding.indChipTrending, binding.indChipNew)
+        texts.forEachIndexed { i, tv ->
             val active = i == selectedIndex
-            card.setCardBackgroundColor(if (active) colorAccent else colorSurface)
-            card.strokeColor = if (active) colorAccent else colorStroke
-            card.strokeWidth = 2
-            texts[i].setTextColor(if (active) Color.WHITE else colorDarkText)
+            tv.setTextColor(if (active) colorDarkText else Color.parseColor("#94A3B8"))
+            tv.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            inds[i].setBackgroundColor(if (active) colorAccent else Color.TRANSPARENT)
         }
     }
 
@@ -1378,33 +1416,38 @@ class MainActivity : AppCompatActivity() {
 
         when (index) {
             0 -> {
+                binding.tvTopPageTitle.text = "Discover"
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
+                binding.headerUserBox.visibility = View.VISIBLE
+                binding.searchBoxCard.visibility = View.VISIBLE
                 binding.homeHeaderGroup.visibility = View.VISIBLE
-                binding.cardDiscover.visibility = View.VISIBLE
-                binding.searchBoxCard.visibility = View.GONE
-                val (vibe, _) = PlayerManager.getRecommendationQueryForCurrentSong()
-                if (currentChipIndex == 0) {
-                    binding.tvSectionTitle.text = "Rekomendasi · $vibe"
-                }
-                adapter.submit(realtimeTopDaily)
+                binding.tvSectionTitle.visibility = View.GONE
+                val recent = OfficialMusicFilter.filterOfficialSongs(
+                    PlayerManager.recentHistory.value.orEmpty()
+                )
+                adapter.submit(if (currentChipIndex == 0 && recent.isNotEmpty()) recent else realtimeTopDaily)
             }
             1 -> {
+                binding.tvTopPageTitle.text = "Search"
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
-                binding.homeHeaderGroup.visibility = View.VISIBLE
-                binding.cardDiscover.visibility = View.GONE
+                binding.headerUserBox.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.VISIBLE
-                binding.tvSectionTitle.text = "Cari Official Music"
+                binding.homeHeaderGroup.visibility = View.GONE
+                binding.tvSectionTitle.visibility = View.VISIBLE
+                binding.tvSectionTitle.text = "Search Music"
                 adapter.submit(searchResultsCache.ifEmpty { realtimeTopDaily })
                 binding.etSearch.requestFocus()
             }
             2 -> {
+                binding.tvTopPageTitle.text = "Musics"
                 binding.contentMain.visibility = View.VISIBLE
                 binding.profileContainer.visibility = View.GONE
-                binding.homeHeaderGroup.visibility = View.VISIBLE
-                binding.cardDiscover.visibility = View.GONE
+                binding.headerUserBox.visibility = View.GONE
                 binding.searchBoxCard.visibility = View.GONE
+                binding.homeHeaderGroup.visibility = View.GONE
+                binding.tvSectionTitle.visibility = View.VISIBLE
                 refreshMusicSubTabsContent()
             }
             3 -> {
