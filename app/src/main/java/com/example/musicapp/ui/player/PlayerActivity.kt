@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -56,7 +57,6 @@ class PlayerActivity : AppCompatActivity() {
         .build()
 
     private var isSeeking = false
-    private var lyricsVisible = true
     private var coverModeActive = false
     private var activeSongId: String? = null
     private var currentLyricLines: List<LyricLineItem> = emptyList()
@@ -153,7 +153,6 @@ class PlayerActivity : AppCompatActivity() {
             handler.postDelayed(this, 100L)
         }
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -204,32 +203,33 @@ class PlayerActivity : AppCompatActivity() {
 
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0,
+                1f
             ).apply {
-                topMargin = 10
-                bottomMargin = 8
+                topMargin = 8
+                bottomMargin = 12
             }
         }
 
         val listeningTitle = TextView(this).apply {
             text = "Listening to"
             setTextColor(colorDarkText)
-            textSize = 20f
+            textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(0, 2, 0, 14)
+            setPadding(0, 4, 0, 20)
         }
 
-        val sizePx = (resources.displayMetrics.widthPixels * 0.48f).toInt().coerceAtLeast(270)
+        val sizePx = (resources.displayMetrics.widthPixels * 0.58f).toInt().coerceAtLeast(320)
         val card = MaterialCardView(this).apply {
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
-            radius = 52f
-            cardElevation = 10f
+            radius = 60f
+            cardElevation = 12f
             setCardBackgroundColor(colorSurface)
             strokeWidth = 2
             strokeColor = colorStroke
@@ -300,6 +300,7 @@ class PlayerActivity : AppCompatActivity() {
         runCatching { binding.tvLyricActive.visibility = View.GONE }
         runCatching { binding.tvLyricUpcoming.visibility = View.GONE }
     }
+
     private fun applyPlayerTheme() {
         val themeIndex = getSharedPreferences("aether_user_prefs", MODE_PRIVATE)
             .getInt("theme_index", 0)
@@ -361,7 +362,6 @@ class PlayerActivity : AppCompatActivity() {
             renderLyricLines(currentLyricIndex)
         }
     }
-
     private fun bindControls() {
         binding.btnBack.setOnClickListener { finish() }
         binding.btnPlayPause.setOnClickListener { PlayerManager.toggle() }
@@ -390,11 +390,7 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         binding.btnToggleLyrics.setOnClickListener {
-            lyricsVisible = !lyricsVisible
-            lyricsCard.visibility = if (lyricsVisible) View.VISIBLE else View.GONE
-            if (lyricsVisible && currentLyricLines.isEmpty()) {
-                PlayerManager.currentSong.value?.let { loadVocalLyricsForSong(it) }
-            }
+            showLyricsPopupDialog()
         }
 
         binding.btnSleepTimer.setOnClickListener { showSleepTimerDialog() }
@@ -403,9 +399,9 @@ class PlayerActivity : AppCompatActivity() {
             coverModeActive = !coverModeActive
             topCoverCard?.let { card ->
                 val size = if (coverModeActive) {
-                    (resources.displayMetrics.widthPixels * 0.58f).toInt().coerceAtLeast(320)
+                    (resources.displayMetrics.widthPixels * 0.66f).toInt().coerceAtLeast(360)
                 } else {
-                    (resources.displayMetrics.widthPixels * 0.48f).toInt().coerceAtLeast(270)
+                    (resources.displayMetrics.widthPixels * 0.58f).toInt().coerceAtLeast(320)
                 }
                 card.layoutParams = LinearLayout.LayoutParams(size, size).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -443,12 +439,39 @@ class PlayerActivity : AppCompatActivity() {
         })
     }
 
+    private fun createDarkTextAdapter(items: Array<String>): ArrayAdapter<String> {
+        return object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getView(position, convertView, parent)
+                (view as? TextView)?.apply {
+                    setTextColor(colorDarkText)
+                    textSize = 14.5f
+                }
+                return view
+            }
+        }
+    }
+
+    private fun styleLightDialog(dialog: AlertDialog) {
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
+                cornerRadius = 48f
+                setColor(colorSurface)
+                setStroke(2, colorAccent)
+            })
+            val titleId = resources.getIdentifier("alertTitle", "id", "android")
+            dialog.findViewById<TextView>(titleId)?.setTextColor(colorDarkText)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colorAccent)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colorMuted)
+        }
+    }
+
     private fun showSleepTimerDialog() {
         val labels = arrayOf("10 Menit", "15 Menit", "30 Menit", "60 Menit", "Matikan Timer")
         val minutes = listOf(10, 15, 30, 60, 0)
         val dialog = AlertDialog.Builder(this)
             .setTitle("Sleep Timer")
-            .setItems(labels) { _, which ->
+            .setAdapter(createDarkTextAdapter(labels)) { _, which ->
                 val min = minutes[which]
                 sleepTimerRunnable?.let { handler.removeCallbacks(it) }
                 if (min <= 0) {
@@ -468,13 +491,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             .setNegativeButton("Batal", null)
             .create()
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
-                cornerRadius = 48f
-                setColor(colorSurface)
-                setStroke(2, colorAccent)
-            })
-        }
+        styleLightDialog(dialog)
         dialog.show()
     }
 
@@ -485,7 +502,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Simpan ke Playlist")
-            .setItems(options.toTypedArray()) { _, which ->
+            .setAdapter(createDarkTextAdapter(options.toTypedArray())) { _, which ->
                 if (which == 0) {
                     val input = EditText(this).apply {
                         hint = "Nama playlist baru..."
@@ -493,7 +510,7 @@ class PlayerActivity : AppCompatActivity() {
                         setHintTextColor(colorMuted)
                         setPadding(48, 32, 48, 32)
                     }
-                    AlertDialog.Builder(this)
+                    val createDlg = AlertDialog.Builder(this)
                         .setTitle("Buat Playlist Baru")
                         .setView(input)
                         .setPositiveButton("Simpan") { _, _ ->
@@ -505,7 +522,9 @@ class PlayerActivity : AppCompatActivity() {
                             }
                         }
                         .setNegativeButton("Batal", null)
-                        .show()
+                        .create()
+                    styleLightDialog(createDlg)
+                    createDlg.show()
                 } else {
                     val target = names[which - 1]
                     PlayerManager.addSongToNamedPlaylist(target, song)
@@ -514,13 +533,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             .setNegativeButton("Batal", null)
             .create()
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
-                cornerRadius = 48f
-                setColor(colorSurface)
-                setStroke(2, colorAccent)
-            })
-        }
+        styleLightDialog(dialog)
         dialog.show()
     }
 
@@ -570,24 +583,16 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvHeart.text = if (liked) "♥" else "♡"
         binding.tvHeart.setTextColor(if (liked) Color.parseColor("#E11D48") else colorDarkText)
     }
-
     private fun setupLyricsPanel() {
         lyricsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.VISIBLE
+            visibility = View.GONE
             background = GradientDrawable().apply {
                 cornerRadius = 36f
                 setColor(colorSurface)
                 setStroke(2, colorStroke)
             }
-            setPadding(16, 10, 16, 10)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (resources.displayMetrics.heightPixels * 0.21f).toInt().coerceAtLeast(170)
-            ).apply {
-                topMargin = 4
-                bottomMargin = 6
-            }
+            setPadding(24, 18, 24, 18)
         }
 
         val headerRow = LinearLayout(this).apply {
@@ -596,13 +601,13 @@ class PlayerActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 4 }
+            ).apply { bottomMargin = 8 }
         }
 
         lyricsStatusTv = TextView(this).apply {
             text = "◈ VOCAL SYNC"
             setTextColor(colorAccent)
-            textSize = 11.5f
+            textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -610,7 +615,7 @@ class PlayerActivity : AppCompatActivity() {
         lyricOffsetTv = TextView(this).apply {
             text = "0.0s"
             setTextColor(colorMuted)
-            textSize = 11.5f
+            textSize = 12f
             setPadding(10, 2, 10, 2)
         }
 
@@ -618,7 +623,7 @@ class PlayerActivity : AppCompatActivity() {
             return Button(this, null, android.R.attr.borderlessButtonStyle).apply {
                 text = label
                 setTextColor(colorDarkText)
-                textSize = 11.5f
+                textSize = 12f
                 isAllCaps = false
                 minWidth = 0
                 minimumWidth = 0
@@ -649,8 +654,7 @@ class PlayerActivity : AppCompatActivity() {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+                (resources.displayMetrics.heightPixels * 0.36f).toInt().coerceAtLeast(240)
             )
         }
 
@@ -664,11 +668,26 @@ class PlayerActivity : AppCompatActivity() {
 
         lyricsScrollView.addView(lyricsContainer)
         lyricsCard.addView(lyricsScrollView)
+    }
 
-        val rootGroup = binding.playerRoot
-        val anchorIndex = rootGroup.indexOfChild(binding.btnToggleLyrics)
-        val idx = if (anchorIndex >= 0) anchorIndex else (rootGroup.childCount - 1).coerceAtLeast(0)
-        rootGroup.addView(lyricsCard, idx)
+    private fun showLyricsPopupDialog() {
+        if (currentLyricLines.isEmpty()) {
+            PlayerManager.currentSong.value?.let { loadVocalLyricsForSong(it) }
+        }
+        (lyricsCard.parent as? ViewGroup)?.removeView(lyricsCard)
+        lyricsCard.visibility = View.VISIBLE
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(lyricsCard)
+            .setPositiveButton("Tutup", null)
+            .create()
+        styleLightDialog(dialog)
+        dialog.setOnDismissListener {
+            (lyricsCard.parent as? ViewGroup)?.removeView(lyricsCard)
+            lyricsCard.visibility = View.GONE
+        }
+        dialog.show()
+        renderLyricLines(currentLyricIndex)
     }
 
     private fun loadVocalLyricsForSong(song: Song) {
@@ -732,7 +751,7 @@ class PlayerActivity : AppCompatActivity() {
                     null
                 }
             }.getOrNull() ?: runCatching {
-                val q = URLEncoder.encode("$title$artist", "UTF-8")
+                val q = URLEncoder.encode("$title $artist", "UTF-8")
                 val url = "https://lrclib.net/api/search?q=$q"
                 val req = Request.Builder()
                     .url(url)
